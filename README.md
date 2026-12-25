@@ -11,7 +11,7 @@
 与常见的「WebView 套壳」不同，这里的**音频播放完全运行在原生前台服务中**：WebView 只负责界面与交互，播放器、播放队列、通知栏、锁屏控制、断线重连全部由原生层实现。因此即使 Activity 或 WebView 被系统回收，音乐仍会继续播放并自动连播。
 
 - 包名：`com.heomusic.player`
-- 版本：1.1.0（versionCode 2）
+- 版本：1.2.0（versionCode 3）
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 15（API 35）
 - 安装包：约 1.1 MB
@@ -24,8 +24,11 @@
 - 账户登录与播放计数云同步（复用 meting-api + D1，与网页版数据互通）
 - 通知栏常驻控制：上一首 / 播放暂停 / 下一首 / 停止
 - 锁屏、耳机线控、蓝牙、车机通过 `MediaSession` 控制
-- 原生音效：重低音、3D 环绕、沉浸、现场感、流行（`BassBoost` / `Virtualizer` / `Equalizer`）
+- 原生音效：重低音、3D 环绕、沉浸、现场感、流行（`Equalizer` / `BassBoost` / `Virtualizer` / `PresetReverb` / `LoudnessEnhancer` 组合）
 - 后台持续播放：前台服务 + WakeLock + WifiLock + 断线重连 + 被杀恢复
+- 手动刷新：一键重新拉取云端网易云歌单与远程本地音乐
+- 本地音乐自动同步上游 `config.js`（代理优先、直连回退、原生 HTTP 兜底）
+- 每首歌显示播放次数（播放列表 + 搜索结果），本地实时计数，同步云端后自动刷新
 
 ## 架构
 
@@ -136,7 +139,8 @@ bash build.sh
 ├── tools
 │   ├── pack.py                    打包 dex
 │   ├── make_icon.ps1              生成应用图标
-│   └── test_bridge.js             bridge.js 行为测试
+│   ├── test_bridge.js             bridge.js 行为测试
+│   └── test_remote_config.js      上游 config.js 解析测试
 ├── design                         图标源图与 1024 成品
 └── DEVELOPMENT_REPORT.md          开发报告
 ```

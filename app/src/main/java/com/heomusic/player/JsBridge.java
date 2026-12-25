@@ -3,6 +3,11 @@ package com.heomusic.player;
 import android.content.Intent;
 import android.webkit.JavascriptInterface;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
 /** WebView -> 原生服务。所有指令都以 startForegroundService 动作形式发出，
  *  不依赖服务实例，因此服务被重建后依然可以重新接管播放。 */
 public class JsBridge {
@@ -82,6 +87,48 @@ public class JsBridge {
         sendIfRunning(MusicService.A_EFFECT, new Filler() {
             @Override public void fill(Intent i) { i.putExtra(MusicService.E_EFFECT, effect == null ? "none" : effect); }
         });
+    }
+
+    @JavascriptInterface
+    public void setPlayMode(final String mode) {
+        sendIfRunning(MusicService.A_SET_MODE, new Filler() {
+            @Override public void fill(Intent i) { i.putExtra(MusicService.E_MODE, mode == null ? "shuffle" : mode); }
+        });
+    }
+
+    /**
+     * 原生 HTTP 文本拉取，供前端读取远程 config.js 使用。
+     * 在 WebView 的 JavaBridge 线程执行，不占用主线程；失败返回空串。
+     */
+    @JavascriptInterface
+    public String fetchText(String url) {
+        if (url == null || url.isEmpty()) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "HeoMusic/1.2");
+            conn.setRequestProperty("Accept", "*/*");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return "";
+            InputStream in = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int len, total = 0;
+            while ((len = in.read(buf)) > 0) {
+                total += len;
+                if (total > 1024 * 1024) break;
+                bos.write(buf, 0, len);
+            }
+            in.close();
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     @JavascriptInterface

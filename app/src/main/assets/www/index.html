@@ -213,6 +213,9 @@
                     </div>
                     <div id="queue-header">
                         <span id="queue-count">0 首歌曲</span>
+                        <button id="btn-refresh" class="queue-refresh-btn" title="刷新云端歌单与本地音乐" aria-label="刷新">
+                            <i class="fas fa-rotate-right"></i>
+                        </button>
                     </div>
                     <div id="queue-list"></div>
                 </div>
@@ -309,9 +312,14 @@
         <div id="mobile-queue-drawer">
             <div id="mobile-queue-header">
                 <span>播放列表</span>
-                <button id="btn-close-queue">
-                    <i class="fas fa-xmark"></i>
-                </button>
+                <div class="mobile-queue-actions">
+                    <button id="mobile-btn-refresh" class="queue-refresh-btn" title="刷新云端歌单与本地音乐" aria-label="刷新">
+                        <i class="fas fa-rotate-right"></i>
+                    </button>
+                    <button id="btn-close-queue">
+                        <i class="fas fa-xmark"></i>
+                    </button>
+                </div>
             </div>
             <div id="mobile-queue-search">
                 <i class="fas fa-search"></i>

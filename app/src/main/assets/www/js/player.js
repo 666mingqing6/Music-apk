@@ -9,7 +9,14 @@ class MusicPlayer {
         this.playlist = [];
         this.currentIndex = 0;
         this.isPlaying = false;
-        this.playMode = 'shuffle'; // shuffle, loop, repeat-one
+        // 播放模式持久化（与原生服务保持一致）
+        this.playMode = 'shuffle';
+        try {
+            const savedMode = localStorage.getItem('mq_play_mode');
+            if (savedMode === 'loop' || savedMode === 'shuffle' || savedMode === 'repeat-one') {
+                this.playMode = savedMode;
+            }
+        } catch (e) { }
         this.lyrics = [];
         this.currentLyricIndex = -1;
 
@@ -81,6 +88,9 @@ class MusicPlayer {
         this.bindEvents();
         this.initVolume();
         this.auth.initUI(this);
+        if (window.HeoNative && window.HeoNative.setPlayMode) {
+            window.HeoNative.setPlayMode(this.playMode);
+        }
 
         // 加载遮罩不在此处隐藏：由 loadTrack 在歌单/首曲信息/封面图真正加载完成后揭开
         // （index.html 的 10 秒兜底仅在 player.js 异常时强制隐藏）
@@ -170,12 +180,14 @@ class MusicPlayer {
             queueCount: $('queue-count'),
             queueList: $('queue-list'),
             queueSearchInput: $('queue-search-input'),
+            btnRefresh: $('btn-refresh'),
             
             // 移动端列表
             mobileQueueDrawer: $('mobile-queue-drawer'),
             mobileQueueList: $('mobile-queue-list'),
             mobileQueueSearchInput: $('mobile-queue-search-input'),
             btnCloseQueue: $('btn-close-queue'),
+            mobileBtnRefresh: $('mobile-btn-refresh'),
             
             // 移动端
             mobileNav: $('mobile-nav'),
@@ -211,7 +223,15 @@ class MusicPlayer {
     bindEvents() {
         // 按钮点击兜底机制：2秒后自动移除 active 状态
         this.setupButtonFallback();
-        
+
+        // 手动刷新：重新拉取云端歌单 + 远程本地音乐
+        if (this.els.btnRefresh) {
+            this.els.btnRefresh.onclick = () => this.refreshAll(true);
+        }
+        if (this.els.mobileBtnRefresh) {
+            this.els.mobileBtnRefresh.onclick = () => this.refreshAll(true);
+        }
+
         // 播放控制
         this.els.btnPlay.onclick = () => this.togglePlay();
         this.els.btnPrev.onclick = () => this.prev();
@@ -441,7 +461,7 @@ class MusicPlayer {
     //   有缓存 → 立即用缓存渲染（秒开）；过期则在后台刷新最新歌单
     //   无缓存（首次访问）→ 网络加载（重试 3 次），失败降级为仅本地音乐
     async loadPlaylist() {
-        const localData = typeof localMusic !== 'undefined' ? localMusic : [];
+        const localData = this._getLocalMusic();
         // 本地音乐倒序：config.js 中最后面的歌曲在播放列表中排在最前
         // 这样网易云歌单在前，本地音乐（倒序）在后
         const reversedLocal = [...localData].reverse();
@@ -449,8 +469,9 @@ class MusicPlayer {
         const cache = this._readPlaylistCache();
         if (cache) {
             this.playlist = this._composePlaylist(cache.data, reversedLocal);
-            if (Date.now() - cache.at > 5 * 60 * 1000) {
-                this._refreshPlaylistInBackground(reversedLocal);
+            // 歌单缓存过期，或远程本地音乐缓存过期：后台刷新
+            if (Date.now() - cache.at > 5 * 60 * 1000 || !this._remoteLocalMusicFresh()) {
+                this._refreshPlaylistInBackground();
             }
             return;
         }
@@ -462,6 +483,14 @@ class MusicPlayer {
         } else {
             console.warn('歌单 API 3 次均失败，仅使用本地音乐');
             this.playlist = reversedLocal;
+        }
+        // 首次启动无缓存：后台拉取远程本地音乐，成功后热更新
+        if (!this._remoteLocalMusicFresh()) {
+            this._fetchRemoteLocalMusic(true).then(data => {
+                if (!data) return;
+                const c = this._readPlaylistCache();
+                this._applyRefreshedPlaylist(c ? c.data : [], data);
+            }).catch(() => { });
         }
     }
 
@@ -499,32 +528,223 @@ class MusicPlayer {
         return null;
     }
 
-    // 后台刷新歌单：拿到最新数据后热更新列表，不打断正在播放的音频
-    _refreshPlaylistInBackground(reversedLocal) {
-        this._fetchPlaylistOnline().then(data => {
-            if (!data) return;
-            this._writePlaylistCache(data);
+    // 合并刷新后的云端歌单与本地音乐，保留搜索点播与当前播放曲目
+    _applyRefreshedPlaylist(onlineData, localData) {
+        const reversedLocal = [...(localData || [])].reverse();
+        const freshBase = this._composePlaylist(onlineData || [], reversedLocal);
+        const freshKeys = new Set(freshBase.map(t => PlayStats.keyFor(t)));
+        const added = this.playlist.filter(t => t._searchId && !freshKeys.has(PlayStats.keyFor(t)));
+        const fresh = freshBase.concat(added);
 
-            const freshBase = this._composePlaylist(data, reversedLocal);
-            // 保留本次会话中搜索点播加入的歌曲（不在歌单缓存里），按 song_key 去重
-            const freshKeys = new Set(freshBase.map(t => PlayStats.keyFor(t)));
-            const added = this.playlist.filter(t => t._searchId && !freshKeys.has(PlayStats.keyFor(t)));
-            const fresh = freshBase.concat(added);
+        const currentTrack = this.playlist[this.currentIndex];
+        const currentKey = currentTrack ? PlayStats.keyFor(currentTrack) : '';
+        let newIdx = currentKey ? fresh.findIndex(t => PlayStats.keyFor(t) === currentKey) : -1;
+        if (newIdx < 0 && currentTrack) {
+            fresh.unshift(currentTrack);
+            newIdx = 0;
+        }
+        if (newIdx < 0) newIdx = 0;
 
-            // 歌单无变化：跳过重渲染
-            if (fresh.length === this.playlist.length &&
-                JSON.stringify(fresh) === JSON.stringify(this.playlist)) return;
+        const changed = fresh.length !== this.playlist.length ||
+            JSON.stringify(fresh) !== JSON.stringify(this.playlist);
+        this.playlist = fresh;
+        this.currentIndex = newIdx;
+        this.playPath = [newIdx];
+        this.pathPos = 0;
+        this.renderQueue();
+        return changed;
+    }
 
-            // 按 song_key 定位当前曲在新列表中的位置（歌单增删/排序后仍连续播放）
-            const currentKey = PlayStats.keyFor(this.playlist[this.currentIndex]);
-            let newIdx = currentKey ? fresh.findIndex(t => PlayStats.keyFor(t) === currentKey) : -1;
-            if (newIdx < 0) newIdx = 0;
-            this.playlist = fresh;
-            this.currentIndex = newIdx;
-            this.playPath = [newIdx];
-            this.pathPos = 0;
-            this.renderQueue();
-        }).catch(() => { /* 刷新失败保持现状，下次开页再试 */ });
+    // 后台刷新：云端歌单 + 远程本地音乐（不打断播放）
+    _refreshPlaylistInBackground() {
+        if (this._bgRefreshing) return;
+        this._bgRefreshing = true;
+        Promise.all([
+            this._fetchPlaylistOnline().catch(() => null),
+            this._fetchRemoteLocalMusic(false).catch(() => null)
+        ]).then(results => {
+            const data = results[0];
+            const remoteLocal = results[1];
+            if (data) this._writePlaylistCache(data);
+            if (!data && !remoteLocal) return;
+            const cache = this._readPlaylistCache();
+            this._applyRefreshedPlaylist(data || (cache ? cache.data : []), remoteLocal || this._getLocalMusic());
+        }).catch(() => { }).then(() => { this._bgRefreshing = false; });
+    }
+
+    // 手动刷新：强制重新拉取云端歌单与远程本地音乐，并给出结果提示
+    async refreshAll(manual) {
+        if (this._refreshing) return false;
+        this._refreshing = true;
+        const btns = [this.els.btnRefresh, this.els.mobileBtnRefresh].filter(Boolean);
+        btns.forEach(b => b.classList.add('spinning'));
+        if (manual) this.showToast('正在刷新歌单与本地音乐...', 'info', 2000);
+        try {
+            const results = await Promise.all([
+                this._fetchPlaylistOnline().catch(() => null),
+                this._fetchRemoteLocalMusic(true).catch(() => null)
+            ]);
+            const data = results[0];
+            const remoteLocal = results[1];
+            if (data) this._writePlaylistCache(data);
+            if (!data && !remoteLocal) {
+                if (manual) this.showToast('刷新失败，请检查网络', 'error', 2400);
+                return false;
+            }
+            const cache = this._readPlaylistCache();
+            this._applyRefreshedPlaylist(data || (cache ? cache.data : []), remoteLocal || this._getLocalMusic());
+            if (manual) {
+                const parts = [];
+                if (data) parts.push('云端歌单 ' + data.length + ' 首');
+                if (remoteLocal) parts.push('本地音乐 ' + remoteLocal.length + ' 首');
+                this.showToast('刷新完成：' + parts.join('，'), 'info', 2400);
+            }
+            return true;
+        } catch (e) {
+            if (manual) this.showToast('刷新失败：' + (e && e.message ? e.message : '网络异常'), 'error', 2400);
+            return false;
+        } finally {
+            this._refreshing = false;
+            btns.forEach(b => b.classList.remove('spinning'));
+        }
+    }
+
+    // ===== 远程本地音乐（上游 config.js）=====
+
+    _getLocalMusic() {
+        try {
+            const raw = localStorage.getItem('mq_remote_local_music_v1');
+            if (raw) {
+                const obj = JSON.parse(raw);
+                if (obj && Array.isArray(obj.data) && obj.data.length > 0) return obj.data;
+            }
+        } catch (e) { }
+        return (typeof localMusic !== 'undefined' && Array.isArray(localMusic)) ? localMusic : [];
+    }
+
+    _writeRemoteLocalMusic(data) {
+        try {
+            localStorage.setItem('mq_remote_local_music_v1', JSON.stringify({ at: Date.now(), data }));
+        } catch (e) { }
+    }
+
+    _remoteLocalMusicFresh() {
+        try {
+            const raw = localStorage.getItem('mq_remote_local_music_v1');
+            if (!raw) return false;
+            const obj = JSON.parse(raw);
+            const ttl = (typeof remoteConfigRefreshMs === 'number' && remoteConfigRefreshMs > 0) ? remoteConfigRefreshMs : 600000;
+            return !!(obj && obj.at && (Date.now() - obj.at) < ttl);
+        } catch (e) { return false; }
+    }
+
+    async _fetchRemoteLocalMusic(force) {
+        if (!force && this._remoteLocalMusicFresh()) return this._getLocalMusic();
+        const text = await this._fetchRemoteConfigText();
+        if (!text) return null;
+        const data = this._parseLocalMusicFromConfig(text);
+        if (data && data.length) {
+            this._writeRemoteLocalMusic(data);
+            return data;
+        }
+        return null;
+    }
+
+    async _fetchRemoteConfigText() {
+        const urls = (typeof remoteConfigUrls !== 'undefined' && Array.isArray(remoteConfigUrls) && remoteConfigUrls.length)
+            ? remoteConfigUrls
+            : [
+                'https://proxy.646474.xyz/https://raw.githubusercontent.com/666mingqing6/Music/refs/heads/main/config.js',
+                'https://raw.githubusercontent.com/666mingqing6/Music/refs/heads/main/config.js'
+            ];
+        for (let i = 0; i < urls.length; i++) {
+            const url = urls[i];
+            // 1) WebView fetch（代理返回 Access-Control-Allow-Origin: *）
+            try {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 5000);
+                const resp = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+                clearTimeout(timer);
+                if (resp.ok) {
+                    const text = await resp.text();
+                    if (text && text.indexOf('localMusic') !== -1) return text;
+                }
+            } catch (e) { }
+            // 2) 原生 HTTP 回退（绕过 WebView 网络限制）
+            try {
+                if (window.HeoNative && window.HeoNative.fetchText) {
+                    const text = window.HeoNative.fetchText(url);
+                    if (text && text.indexOf('localMusic') !== -1) return text;
+                }
+            } catch (e) { }
+        }
+        return '';
+    }
+
+    // 安全解析 config.js 中的 localMusic 数组（不执行远程代码）
+    _parseLocalMusicFromConfig(text) {
+        if (!text) return null;
+        const m = /localMusic\s*=\s*\[/.exec(text);
+        if (!m) return null;
+        const start = text.indexOf('[', m.index);
+        let depth = 0, quote = '', escaped = false, end = -1;
+        for (let i = start; i < text.length; i++) {
+            const ch = text[i];
+            if (quote) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === quote) quote = '';
+                continue;
+            }
+            if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+            if (ch === '[') depth++;
+            else if (ch === ']') {
+                depth--;
+                if (depth === 0) { end = i; break; }
+            }
+        }
+        if (end < 0) return null;
+        const arrText = text.slice(start + 1, end);
+        const items = [];
+        let i = 0;
+        while (i < arrText.length) {
+            const objStart = arrText.indexOf('{', i);
+            if (objStart < 0) break;
+            let d = 0, q = '', esc = false, objEnd = -1;
+            for (let j = objStart; j < arrText.length; j++) {
+                const ch = arrText[j];
+                if (q) {
+                    if (esc) esc = false;
+                    else if (ch === '\\') esc = true;
+                    else if (ch === q) q = '';
+                    continue;
+                }
+                if (ch === '"' || ch === "'" || ch === '`') { q = ch; continue; }
+                if (ch === '{') d++;
+                else if (ch === '}') {
+                    d--;
+                    if (d === 0) { objEnd = j; break; }
+                }
+            }
+            if (objEnd < 0) break;
+            const objText = arrText.slice(objStart + 1, objEnd);
+            const item = this._parseJsObjectFields(objText);
+            if (item && item.url) items.push(item);
+            i = objEnd + 1;
+        }
+        return items.length ? items : null;
+    }
+
+    _parseJsObjectFields(objText) {
+        const out = {};
+        const re = /([A-Za-z_$][\w$]*)\s*:\s*(['"])((?:\\.|[^\\])*?)\2/g;
+        let m;
+        while ((m = re.exec(objText)) !== null) {
+            let v = m[3];
+            v = v.replace(/\\'/g, "'").replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+            out[m[1]] = v;
+        }
+        return out;
     }
 
     _readPlaylistCache() {
@@ -1086,12 +1306,13 @@ class MusicPlayer {
     // 统一的播放模式切换（顺序 -> 随机 -> 单曲循环 -> 顺序）
     // 图标为内联 SVG（index.html 中三个，按模式切换显示），跟随主流播放器认知：
     //   顺序播放 →|（播完一轮）  随机播放 交叉双箭头  单曲循环 循环箭头+1
-    togglePlayMode() {
+    // 设置播放模式（silent=true 用于从原生服务恢复，不弹切换提示）
+    setPlayMode(mode, silent) {
         const modes = ['loop', 'shuffle', 'repeat-one'];
         const titles = ['顺序播放', '随机播放', '单曲循环'];
-
-        const idx = modes.indexOf(this.playMode);
-        this.playMode = modes[(idx + 1) % modes.length];
+        if (modes.indexOf(mode) === -1) return;
+        this.playMode = mode;
+        try { localStorage.setItem('mq_play_mode', mode); } catch (e) { }
 
         // 更新按钮状态
         if (this.els.btnMode) {
@@ -1104,8 +1325,19 @@ class MusicPlayer {
             this.els.btnMode.title = titles[modeIdx];
         }
 
-        // 切换时文字提示当前模式，避免只看图标产生误解
-        this.showToast('已切换：' + titles[modes.indexOf(this.playMode)], 'info', 1800);
+        if (!silent) {
+            this.showToast('已切换：' + titles[modes.indexOf(this.playMode)], 'info', 1800);
+        }
+        // 同步给原生服务：后台兜底续播时按同一模式执行
+        if (window.HeoNative && window.HeoNative.setPlayMode) {
+            window.HeoNative.setPlayMode(this.playMode);
+        }
+    }
+
+    togglePlayMode() {
+        const modes = ['loop', 'shuffle', 'repeat-one'];
+        const idx = modes.indexOf(this.playMode);
+        this.setPlayMode(modes[(idx + 1) % modes.length], false);
     }
 
     handleEnded() {
@@ -1202,6 +1434,7 @@ class MusicPlayer {
         if (this._countThresholdSec() === 0) {
             this._countedKey = key;
             this.stats.increment(key);
+            this.updateCountBadge(key);
         }
     }
 
@@ -1211,6 +1444,7 @@ class MusicPlayer {
         if (!isFinite(currentTime) || currentTime < this._countThresholdSec()) return;
         this._countedKey = this._countKey;
         this.stats.increment(this._countKey);
+        this.updateCountBadge(this._countKey);
     }
 
     updateProgress() {
@@ -1870,8 +2104,10 @@ class MusicPlayer {
     _queueItemHtml(track, idx) {
         // 缩略图 URL 本地计算（零网络请求，见 _thumbUrlFor）
         const coverUrl = this._thumbUrlFor(track);
+        const key = PlayStats.keyFor(track);
+        const count = this.stats ? this.stats.get(key) : 0;
         return `
-        <div class="queue-item" data-idx="${idx}">
+        <div class="queue-item" data-idx="${idx}" data-key="${this.escapeHtml(key)}">
             <span class="queue-item-index">${(idx + 1).toString().padStart(2, '0')}</span>
             <div class="queue-item-cover-wrap" style="background: linear-gradient(135deg, #3a3a3a 0%, #2a2a2a 100%);">
                 <img class="queue-item-cover" src="${this.escapeHtml(coverUrl)}" alt="" referrerpolicy="no-referrer" onload="this.style.opacity=1;this.style.display=''" onerror="this.style.opacity='0'">
@@ -1879,7 +2115,10 @@ class MusicPlayer {
             </div>
             <div class="queue-item-info">
                 <span class="queue-item-title">${this.escapeHtml(track.name || track.title || '')}</span>
-                <span class="queue-item-artist">${this.escapeHtml(track.artist || track.author || '')}</span>
+                <div class="queue-item-sub">
+                    <span class="queue-item-artist">${this.escapeHtml(track.artist || track.author || '')}</span>
+                    <span class="queue-item-count" data-key="${this.escapeHtml(key)}">${count} 次</span>
+                </div>
             </div>
         </div>`;
     }
@@ -1910,6 +2149,15 @@ class MusicPlayer {
         if (dNew) dNew.classList.add('active');
         if (mNew) mNew.classList.add('active');
         this._activeQueueEls = [dNew, mNew].filter(Boolean);
+    }
+
+    // 播放次数实时刷新：更新列表中所有同 key 的计数标签（不重建 DOM）
+    updateCountBadge(key) {
+        if (!key || !this.stats) return;
+        const n = this.stats.get(key);
+        document.querySelectorAll('.queue-item-count').forEach(el => {
+            if (el.dataset.key === key) el.textContent = n + ' 次';
+        });
     }
     
     filterQueue(keyword) {
@@ -1979,16 +2227,21 @@ class MusicPlayer {
     }
     
     renderSearchResults(tracks, mobile = false) {
-        const html = tracks.map(t => `
+        const html = tracks.map(t => {
+            const key = (t.id && (!t.source || t.source === 'netease')) ? ('ne:' + t.id) : '';
+            const count = (key && this.stats) ? this.stats.get(key) : 0;
+            return `
             <div class="search-result-item" data-id="${this.escapeHtml(t.id || '')}" data-source="${this.escapeHtml(t.source || 'netease')}" data-picid="${this.escapeHtml(t.pic_id || '')}" data-lyricid="${this.escapeHtml(t.lyric_id || '')}">
                 <img class="search-result-cover" alt="" data-picid="${this.escapeHtml(t.pic_id || '')}" onload="this.style.display=''" onerror="this.style.display='none'">
                 <div class="search-result-info">
                     <div class="search-result-name">${this.escapeHtml(t.name || '')}</div>
                     <div class="search-result-artist">${this.escapeHtml(t.artist || '')}</div>
                 </div>
+                <span class="search-result-count">${count} 次</span>
                 <span class="search-result-source">${this.escapeHtml(t.source || '')}</span>
             </div>
-        `).join('');
+        `;
+        }).join('');
         
         const container = mobile ? this.els.mobileSearchResults : this.els.searchResults;
         if (!container) return;

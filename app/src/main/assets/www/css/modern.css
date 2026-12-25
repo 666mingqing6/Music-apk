@@ -1118,6 +1118,85 @@ input[type="range"] {
     flex-shrink: 0;
 }
 
+/* ========== 播放列表刷新与播放次数 ========== */
+.queue-refresh-btn {
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    border-radius: 50%;
+    color: var(--color-text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: color 0.2s var(--ease-out), background 0.2s var(--ease-out);
+}
+
+.queue-refresh-btn:hover {
+    color: var(--color-accent);
+    background: var(--color-surface-hover);
+}
+
+.queue-refresh-btn.spinning i {
+    animation: heo-spin 0.9s linear infinite;
+    display: inline-block;
+}
+
+@keyframes heo-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.queue-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.queue-item-sub {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.queue-item-sub .queue-item-artist {
+    flex: 1;
+    min-width: 0;
+}
+
+.queue-item-count {
+    font-size: 0.7rem;
+    color: var(--color-text-tertiary);
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 1px 6px;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.search-result-count {
+    font-size: 0.7rem;
+    color: var(--color-text-tertiary);
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 1px 6px;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.mobile-queue-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.mobile-queue-actions .queue-refresh-btn {
+    margin-left: 0;
+}
+
 #queue-count {
     font-size: 0.875rem;
     color: var(--color-text-secondary);

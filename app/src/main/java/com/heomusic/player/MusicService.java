@@ -18,6 +18,8 @@ import android.media.MediaMetadata;
 import android.media.MediaPlayer;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
+import android.media.audiofx.PresetReverb;
 import android.media.audiofx.Virtualizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -70,6 +72,7 @@ public class MusicService extends Service {
     public static final String KEY_INDEX = "index";
     public static final String KEY_POS = "pos";
     public static final String KEY_QUEUE = "queue";
+    public static final String KEY_MODE = "play_mode";
 
     public static final String A_PLAY_TRACK = P + "PLAY_TRACK";
     public static final String A_SYNC_QUEUE = P + "SYNC_QUEUE";
@@ -83,6 +86,7 @@ public class MusicService extends Service {
     public static final String A_EFFECT = P + "EFFECT";
     public static final String A_HELLO = P + "HELLO";
     public static final String A_RESTORE = P + "RESTORE";
+    public static final String A_SET_MODE = P + "SET_MODE";
 
     public static final String E_URL = "url";
     public static final String E_TITLE = "title";
@@ -93,6 +97,7 @@ public class MusicService extends Service {
     public static final String E_POS = "pos";
     public static final String E_VOLUME = "volume";
     public static final String E_EFFECT = "effect";
+    public static final String E_MODE = "mode";
 
     private static volatile MusicService sInstance;
     public static MusicService instance() { return sInstance; }
@@ -126,10 +131,13 @@ public class MusicService extends Service {
     private int retryCount = 0;
     private long savedPosMs = 0;
     private String currentEffect = "none";
+    private String playMode = "shuffle";
 
     private Equalizer eq;
     private BassBoost bass;
     private Virtualizer virt;
+    private PresetReverb reverb;
+    private LoudnessEnhancer loudness;
 
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback netCallback;
@@ -220,6 +228,8 @@ public class MusicService extends Service {
             setUserStopped(false);
             userPaused = false;
             focusPaused = false;
+            completionPending = false;
+            if (completionTask != null) handler.removeCallbacks(completionTask);
             if (player == null && !currentUrl.isEmpty()) {
                 acquireLocks();
                 prepare(currentUrl, savedPosMs, true);
@@ -250,7 +260,13 @@ public class MusicService extends Service {
         } else if (A_EFFECT.equals(a)) {
             currentEffect = str(in, E_EFFECT);
             if (currentEffect.isEmpty()) currentEffect = "none";
-            attachEffects(currentEffect);
+            attachEffects(currentEffect, false);
+        } else if (A_SET_MODE.equals(a)) {
+            String m = str(in, E_MODE);
+            if ("loop".equals(m) || "shuffle".equals(m) || "repeat-one".equals(m)) {
+                playMode = m;
+                persist();
+            }
         } else if (A_HELLO.equals(a)) {
             pushState();
             updateNotification();
@@ -323,7 +339,7 @@ public class MusicService extends Service {
                     if (savedPosMs > 0) {
                         try { m.seekTo((int) savedPosMs); } catch (Exception ignored) { }
                     }
-                    attachEffects(currentEffect);
+                    attachEffects(currentEffect, true);
                     if (pendingAutoStart && !userPaused && !focusPaused && !userStopped) {
                         startPlayback();
                     }
@@ -359,6 +375,8 @@ public class MusicService extends Service {
 
     private void startPlayback() {
         if (player == null || !prepared || userStopped) return;
+        completionPending = false;
+        if (completionTask != null) handler.removeCallbacks(completionTask);
         try {
             player.start();
             playing = true;
@@ -388,27 +406,42 @@ public class MusicService extends Service {
         savedPosMs = 0;
         completionPending = true;
         pushState();
-        // 先让 WebView 决定下一首（加权洗牌逻辑在 JS 侧）
+        // 先让 WebView 决定下一首（加权洗牌 / 单曲循环 / 顺序由 JS 主导）
         BridgeHub.get().event("ended", null);
         if (completionTask != null) handler.removeCallbacks(completionTask);
         completionTask = new Runnable() {
             @Override public void run() {
-                // WebView 已被回收 / 3 秒未响应：服务自己按队列续播，音乐绝不中断
+                // WebView 已被回收 / 8 秒未响应：服务按当前播放模式兜底续播
                 if (!completionPending || userStopped || userPaused) return;
                 completionPending = false;
+                if ("repeat-one".equals(playMode)) {
+                    try { if (player != null) player.seekTo(0); } catch (Exception ignored) { }
+                    startPlayback();
+                    return;
+                }
                 if (!queue.isEmpty()) skip(1);
                 else prepare(currentUrl, 0, true);
             }
         };
-        handler.postDelayed(completionTask, 3000);
+        handler.postDelayed(completionTask, 8000);
     }
 
     private void skip(int delta) {
         if (queue.isEmpty()) return;
         int n = queue.size();
-        int ni = currentIndex + delta;
-        if (ni < 0) ni = n - 1;
-        if (ni >= n) ni = 0;
+        int ni;
+        if ("shuffle".equals(playMode) && delta > 0 && n > 1) {
+            // 随机模式：通知栏下一首 / 播完兜底都随机选一首（排除当前）
+            ni = currentIndex;
+            for (int guard = 0; guard < 24 && ni == currentIndex; guard++) {
+                ni = (int) (Math.random() * n);
+            }
+            if (ni == currentIndex) ni = (currentIndex + 1) % n;
+        } else {
+            ni = currentIndex + delta;
+            if (ni < 0) ni = n - 1;
+            if (ni >= n) ni = 0;
+        }
         Track t = queue.get(ni);
         completionPending = false;
         // 服务直接播放，不依赖界面是否还活着
@@ -504,6 +537,7 @@ public class MusicService extends Service {
         currentCover = sp.getString(KEY_COVER, "");
         currentIndex = sp.getInt(KEY_INDEX, -1);
         savedPosMs = sp.getLong(KEY_POS, 0);
+        playMode = sp.getString(KEY_MODE, "shuffle");
         parseQueue(sp.getString(KEY_QUEUE, "[]"));
     }
 
@@ -517,6 +551,7 @@ public class MusicService extends Service {
         e.putInt(KEY_INDEX, currentIndex);
         e.putLong(KEY_POS, savedPosMs);
         e.putString(KEY_QUEUE, queueToJson());
+        e.putString(KEY_MODE, playMode);
         e.apply();
     }
 
@@ -543,6 +578,8 @@ public class MusicService extends Service {
             o.put("title", currentTitle);
             o.put("artist", currentArtist);
             o.put("cover", currentCover);
+            o.put("mode", playMode);
+            o.put("effect", currentEffect);
             return o.toString();
         } catch (Exception e) {
             return "{}";
@@ -817,40 +854,121 @@ public class MusicService extends Service {
         try { if (eq != null) eq.release(); } catch (Throwable ignored) { }
         try { if (bass != null) bass.release(); } catch (Throwable ignored) { }
         try { if (virt != null) virt.release(); } catch (Throwable ignored) { }
-        eq = null; bass = null; virt = null;
+        try { if (reverb != null) reverb.release(); } catch (Throwable ignored) { }
+        try { if (loudness != null) loudness.release(); } catch (Throwable ignored) { }
+        eq = null; bass = null; virt = null; reverb = null; loudness = null;
     }
 
-    private void attachEffects(String name) {
+    private void attachEffects(String name, boolean silent) {
         detachEffects();
-        if (player == null || name == null || "none".equals(name)) return;
+        if (name == null || name.isEmpty()) name = "none";
+        if (player == null) return;   // 尚未 prepare，onPrepared 时会按 currentEffect 重新应用
+        if ("none".equals(name)) {
+            if (!silent) pushEffectState(name, true, "");
+            return;
+        }
+        int sid;
+        try { sid = player.getAudioSessionId(); } catch (Throwable t) { sid = 0; }
+        if (sid <= 0) {
+            if (!silent) pushEffectState(name, false, "no audio session");
+            return;
+        }
+
+        boolean ok = false;
+        String detail = "";
         try {
-            int sid = player.getAudioSessionId();
-            if (sid <= 0) return;
             if ("bass-boost".equals(name)) {
-                bass = new BassBoost(0, sid);
-                bass.setEnabled(true);
-                bass.setStrength((short) 900);
-            } else if ("3d-surround".equals(name) || "immersive".equals(name) || "live".equals(name)) {
-                virt = new Virtualizer(0, sid);
-                virt.setEnabled(true);
-                virt.setStrength((short) 800);
+                ok |= enableBass(sid, 1000);
+                ok |= applyEq(sid, new float[]{1.0f, 0.9f, 0.55f, 0.1f, 0.0f});
+                ok |= enableLoudness(sid, 2500);
+            } else if ("3d-surround".equals(name)) {
+                ok |= enableVirtual(sid, 1000);
+                ok |= enableReverb(sid, PresetReverb.PRESET_LARGEROOM);
+            } else if ("immersive".equals(name)) {
+                ok |= enableVirtual(sid, 900);
+                ok |= enableReverb(sid, PresetReverb.PRESET_LARGEHALL);
+                ok |= applyEq(sid, new float[]{0.7f, 0.5f, 0.4f, 0.5f, 0.6f});
+            } else if ("live".equals(name)) {
+                ok |= enableReverb(sid, PresetReverb.PRESET_MEDIUMHALL);
+                ok |= applyEq(sid, new float[]{0.25f, 0.5f, 0.75f, 0.5f, 0.25f});
+            } else if ("echo".equals(name)) {
+                ok |= enableReverb(sid, PresetReverb.PRESET_PLATE);
+                ok |= enableVirtual(sid, 500);
+            } else if ("pop".equals(name)) {
+                ok |= applyEq(sid, new float[]{0.2f, 0.65f, 0.95f, 0.65f, 0.3f});
+                ok |= enableLoudness(sid, 1800);
             } else {
-                eq = new Equalizer(0, sid);
-                eq.setEnabled(true);
-                short n = eq.getNumberOfBands();
-                short[] range = eq.getBandLevelRange();
-                short min = range[0], max = range[1];
-                for (short i = 0; i < n; i++) {
-                    short level = (short) (i < n / 3
-                            ? min + (max - min) * 0.8
-                            : min + (max - min) * 0.55);
-                    eq.setBandLevel(i, level);
-                }
+                ok |= applyEq(sid, new float[]{0.4f, 0.2f, 0.0f, 0.2f, 0.4f});
             }
         } catch (Throwable t) {
-            Log.w(TAG, "audio effect unavailable: " + t.getMessage());
-            detachEffects();
+            detail = String.valueOf(t.getMessage());
         }
+        if (!ok) detachEffects();
+        Log.i(TAG, "effect=" + name + " ok=" + ok + (detail.isEmpty() ? "" : " err=" + detail));
+        if (!silent) pushEffectState(name, ok, detail);
+    }
+
+    private void pushEffectState(String name, boolean ok, String detail) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("name", name == null ? "none" : name);
+            o.put("ok", ok);
+            o.put("detail", detail == null ? "" : detail);
+            BridgeHub.get().event("effect", o.toString());
+        } catch (Exception ignored) { }
+    }
+
+    private boolean enableBass(int sid, int strength) {
+        try {
+            bass = new BassBoost(0, sid);
+            bass.setEnabled(true);
+            bass.setStrength((short) strength);
+            return bass.getEnabled();
+        } catch (Throwable t) { return false; }
+    }
+
+    private boolean enableVirtual(int sid, int strength) {
+        try {
+            virt = new Virtualizer(0, sid);
+            virt.setEnabled(true);
+            virt.setStrength((short) strength);
+            return virt.getEnabled();
+        } catch (Throwable t) { return false; }
+    }
+
+    private boolean enableReverb(int sid, short preset) {
+        try {
+            reverb = new PresetReverb(0, sid);
+            reverb.setPreset(preset);
+            reverb.setEnabled(true);
+            return reverb.getEnabled();
+        } catch (Throwable t) { return false; }
+    }
+
+    private boolean enableLoudness(int sid, int gainMb) {
+        try {
+            loudness = new LoudnessEnhancer(sid);
+            loudness.setTargetGain(gainMb);
+            loudness.setEnabled(true);
+            return loudness.getEnabled();
+        } catch (Throwable t) { return false; }
+    }
+
+    private boolean applyEq(int sid, float[] weights) {
+        try {
+            eq = new Equalizer(0, sid);
+            eq.setEnabled(true);
+            short n = eq.getNumberOfBands();
+            short[] range = eq.getBandLevelRange();
+            short min = range[0], max = range[1];
+            for (short i = 0; i < n; i++) {
+                int wi = n <= 1 ? 0 : Math.min(weights.length - 1, (int) (i * weights.length / n));
+                float w = Math.max(0f, Math.min(1f, weights[wi]));
+                short level = (short) (min + (max - min) * w);
+                eq.setBandLevel(i, level);
+            }
+            return eq.getEnabled();
+        } catch (Throwable t) { return false; }
     }
 
     private void releasePlayer() {

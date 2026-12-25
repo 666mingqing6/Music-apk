@@ -154,6 +154,46 @@ MusicService（前台服务）
 | --- | --- | --- |
 | 1.0.0 | 2026-11-07 | 首个可安装版本：原生前台播放服务、全套保活、WebView 桥接 |
 | 1.1.0 | 2026-11-07 | 恢复 Font Awesome 原生图标；替换应用图标；授权流程改为自动串行；修复 6 项运行时隐患 |
+| 1.2.0 | 2026-12-25 | 修复播放模式与音效；新增手动刷新、远程本地音乐同步、播放次数显示 |
+
+## 九、1.2.0 修复与功能补全
+
+### 9.1 播放模式失效
+
+根因：`MusicService.onTrackCompleted()` 在曲目结束后设置 3 秒兜底定时器，无条件按队列顺序 `skip(1)`；单曲循环时 JS 的 `A_PLAY` 没有清除 `completionPending`，3 秒后仍被强制切歌；顺序/随机模式也会被服务端的顺序兜底覆盖。此外 `loadTrack` 在设置音频源前会 `await getHighQualityCover()` 做网络封面解析，慢网下超过 3 秒即触发兜底。
+
+修复：
+
+- 新增 `A_SET_MODE`，JS 的 `setPlayMode` 同步当前模式到服务，并持久化；
+- `A_PLAY` 与 `startPlayback()` 清除 `completionPending` 与兜底定时器；
+- 兜底等待时间延长到 8 秒，并按 `playMode` 执行（单曲循环 seek 0 重播、随机模式随机取曲、顺序模式下一首）；
+- `native-patch.js` 覆盖 `getHighQualityCover()` 为非阻塞，切歌立即生效；
+- `stateJson` 增加 `mode`，Activity 重建后由 `bridge.onState` 恢复模式与 UI。
+
+### 9.2 音效无响应
+
+根因：`attachEffects` 只创建单个 `AudioEffect`，部分设备不支持或返回未启用，异常被静默吞掉；用户只能看到 UI 切换。
+
+修复：
+
+- 每种音效改为多组件组合（如重低音 = `BassBoost` + 低频 `Equalizer` + `LoudnessEnhancer`；现场感 = `PresetReverb` + 中频 `Equalizer`），每个组件独立 try/catch；
+- 通过 `BridgeHub` 回传 `effect` 事件，JS 显示「音效已应用」或「当前设备不支持音效」；
+- 切歌后静默重新应用当前音效，不重复弹提示。
+
+### 9.3 手动刷新与远程本地音乐
+
+- `config.js` 新增 `remoteConfigUrls`（代理优先、直连回退）与 `remoteConfigRefreshMs`（默认 10 分钟）；
+- `player.js` 新增 `refreshAll()`、`_fetchRemoteConfigText()`、`_parseLocalMusicFromConfig()`、`_applyRefreshedPlaylist()`；
+- 远程 `config.js` 用括号匹配 + 字段正则解析，不执行远程代码；
+- 代理请求失败时回退 `JsBridge.fetchText()` 原生 HTTP 拉取；
+- 播放列表头部（桌面端与移动端）新增刷新按钮，刷新后按 `song_key` 保留当前播放曲目与搜索点播歌曲。
+
+### 9.4 播放次数显示
+
+- `_queueItemHtml` 增加 `data-key` 与 `.queue-item-count`，`renderSearchResults` 增加 `.search-result-count`；
+- `updateCountBadge(key)` 在计数生效时局部更新 DOM，不重建列表；
+- `auth.js` 在登录同步、手动同步、开页静默合并后调用 `renderQueue()` 刷新次数；
+- 数据源固定为本地 `PlayStats.counts`（实时），云端同步只负责合并。
 
 ## 八、构建环境
 

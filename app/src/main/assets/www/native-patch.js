@@ -37,6 +37,8 @@
     p._teardownAudioGraph = function () { };
     p._getEffectAudioUrl = function (t) { return Promise.resolve((t && t.url) || ''); };
     p._checkCorsSupport = function () { return Promise.resolve(false); };
+    /* 封面解析不阻塞切歌：原生播放模式下直接用原封面地址，避免 loadTrack 的 await 拖慢自动下一首 */
+    p.getHighQualityCover = function (url) { return Promise.resolve(url || ''); };
     p._recreateAudioElement = function () { };
     p._applyEffectChain = function () { };
     p._disconnectEffectChain = function () { };
@@ -48,8 +50,9 @@
         document.querySelectorAll('.effect-item').forEach(function (el) {
             el.classList.toggle('active', el.dataset.effect === effect);
         });
+        if (this._updateEffectButton) this._updateEffectButton();
         if (N) N.setEffect(effect);
-        if (this.showToast) this.showToast(effect === 'none' ? '音效：关闭' : '已切换音效', 'info', 1600);
+        if (this.showToast) this.showToast(effect === 'none' ? '音效：关闭' : '正在切换音效...', 'info', 1200);
         return Promise.resolve();
     };
 

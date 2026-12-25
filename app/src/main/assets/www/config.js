@@ -388,3 +388,12 @@ var localMusic = [
     lrc: 'https://tu.646474.xyz/%E5%92%8F%E6%98%A5%20_DJ%E7%89%88.lrc'
   }
 ];
+
+// ===== 远程配置（本地音乐随上游 config.js 自动更新）=====
+// 代理优先，直连回退；前端会依次尝试
+var remoteConfigUrls = [
+  "https://proxy.646474.xyz/https://raw.githubusercontent.com/666mingqing6/Music/refs/heads/main/config.js",
+  "https://raw.githubusercontent.com/666mingqing6/Music/refs/heads/main/config.js"
+];
+// 自动检查远程本地音乐的间隔（毫秒），默认 10 分钟
+var remoteConfigRefreshMs = 600000;

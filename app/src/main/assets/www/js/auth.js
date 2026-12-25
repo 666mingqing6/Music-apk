@@ -222,6 +222,8 @@ class AuthModule {
                     // 云端有更新：作废已构建的洗牌队列，下首歌起用最新计数重建
                     this.player._shuffleVersion = -1;
                 }
+                // 同步后刷新列表里的播放次数显示
+                if (this.player && this.player.renderQueue) this.player.renderQueue();
             });
         }
 
@@ -290,6 +292,7 @@ class AuthModule {
         this.els.passInput.value = '';
         try {
             await this.stats.syncAll();
+            if (this.player && this.player.renderQueue) this.player.renderQueue();
             this._setMsg('');
             if (this.player) this.player.showToast('已登录：播放记录已同步', 'info', 2500);
         } catch (e) {
@@ -302,6 +305,7 @@ class AuthModule {
         this._setMsg('同步中...');
         try {
             await this.stats.syncAll();
+            if (this.player && this.player.renderQueue) this.player.renderQueue();
             this._setMsg('同步完成 (' + new Date().toLocaleTimeString() + ')');
             if (this.player) this.player.showToast('播放记录已同步', 'info', 2000);
         } catch (e) {

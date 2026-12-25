@@ -15,6 +15,8 @@
     var errObj = null;
     var lastActionAt = 0;
     var volumeSynced = false;
+    var modeSynced = false;
+    var effectSynced = false;
 
     function fire(name) {
         try { audio.dispatchEvent(new Event(name)); } catch (e) { }
@@ -115,6 +117,19 @@
                 volumeSynced = true;
                 try { N.setVolume(S.volume); } catch (e) { }
             }
+            /* 首次拿到服务状态时恢复播放模式 / 音效（服务持久化了上次选择） */
+            try {
+                var p0 = window.player;
+                if (!modeSynced && p0 && st.mode) {
+                    modeSynced = true;
+                    // 以本地（已持久化）模式为准推给服务，避免覆盖用户刚切换的选择
+                    if (p0.playMode !== st.mode && N) N.setPlayMode(p0.playMode);
+                }
+                if (!effectSynced && N && p0) {
+                    effectSynced = true;
+                    if (p0.audioEffect && p0.audioEffect !== 'none') N.setEffect(p0.audioEffect);
+                }
+            } catch (e) { }
             /* 后台通过通知栏/锁屏切歌后，回到界面要让 UI 跟上服务当前曲目；
                用户刚操作过的 1.5 秒内不跟随，避免和服务回推打架 */
             try {
@@ -144,6 +159,19 @@
                         window.player.loadTrack(d.index, true);
                     }
                 } catch (e) { }
+            } else if (name === 'effect') {
+                try {
+                    var e = JSON.parse(data || '{}');
+                    var labels = {
+                        'none': '关闭', '3d-surround': '3D环绕', 'immersive': '沉浸',
+                        'live': '现场感', 'echo': '迷幻', 'pop': '流行', 'bass-boost': '重低音'
+                    };
+                    var label = labels[e.name] || e.name || '音效';
+                    if (window.player && window.player.showToast) {
+                        if (e.ok) window.player.showToast('音效已应用：' + label, 'info', 1500);
+                        else window.player.showToast('当前设备不支持音效：' + label, 'error', 2000);
+                    }
+                } catch (err) { }
             } else if (name === 'error') {
                 errObj = { code: 4, message: '播放失败，正在重试' };
                 fire('error');
