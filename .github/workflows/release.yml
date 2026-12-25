@@ -1,25 +1,71 @@
-name: Release APK
+name: Build & Release APK
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [ main ]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Create GitHub Release
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -o 'android:versionName="[^"]*"' app/src/main/AndroidManifest.xml | head -1 | sed 's/.*="//;s/"//')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Check existing release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup JDK 17
+        if: steps.check.outputs.exists == 'false'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare Android SDK
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          mkdir -p _toolchain/sdk/platforms _toolchain/sdk/build-tools
+          curl -sSL -o platform.zip https://dl.google.com/android/repository/platform-35_r02.zip
+          unzip -q platform.zip -d _toolchain/sdk/platforms
+          curl -sSL -o bt.zip https://dl.google.com/android/repository/build-tools_r35_linux.zip
+          unzip -q bt.zip -d _toolchain/sdk/build-tools
+          BT_DIR=$(find _toolchain/sdk/build-tools -maxdepth 1 -mindepth 1 -type d | head -1)
+          if [ "$BT_DIR" != "_toolchain/sdk/build-tools/android-15" ]; then
+            mv "$BT_DIR" _toolchain/sdk/build-tools/android-15
+          fi
+          ls _toolchain/sdk/platforms _toolchain/sdk/build-tools
+
+      - name: Build APK
+        if: steps.check.outputs.exists == 'false'
+        run: bash build.sh
+
+      - name: Publish Release
+        if: steps.check.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
-          name: HeoMusic Android ${{ github.ref_name }}
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: main
+          name: HeoMusic Android v${{ steps.ver.outputs.version }}
           body_path: RELEASE_NOTES.md
           files: HeoMusic.apk
           draft: false
           prerelease: false
+          make_latest: true
