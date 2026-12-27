@@ -2,8 +2,8 @@
 
 - 项目：HeoMusic for Android（`com.heomusic.player`）
 - 上游：`666mingqing6/Music`（前端）、`666mingqing6/meting-api`（后端）
-- 版本：1.1.0（versionCode 2）
-- 日期：2026-11-07
+- 版本：1.3.0（versionCode 4）
+- 日期：2026-12-27
 
 ---
 
@@ -36,7 +36,7 @@
 ```text
 MainActivity
   ├── WebView（https://appassets.androidplatform.net/）
-  │     ├── shouldInterceptRequest → assets/www 映射（含 font/woff2 MIME）
+  │     ├── shouldInterceptRequest → assets/www 映射
   │     ├── bridge.js：把 <audio> 代理为原生播放器的镜像
   │     └── native-patch.js：接管 loadTrack / 音效 / MediaSession
   ├── JsBridge（@JavascriptInterface）：UI → 服务指令
@@ -129,15 +129,15 @@ MusicService（前台服务）
 | --- | --- | --- |
 | 资源编译与链接 | `aapt2 compile` / `aapt2 link` | 通过 |
 | Java 编译 | `javac -source 8 -target 8` | 通过（仅弃用 API 警告） |
-| dex 生成 | `d8 --min-api 26` | 通过，45 KB |
+| dex 生成 | `d8 --min-api 26` | 通过，约 50 KB |
 | 签名 | `apksigner verify` | v2 / v3 通过 |
-| 清单 | `aapt2 dump badging` / `xmltree` | 包名、权限、`mediaPlayback`、`stopWithTask=false` 均正确 |
+| 清单 | `aapt2 dump badging` | `versionCode 4`、`versionName 1.3.0`、包名与权限均正确 |
 | 图标 | badging + APK 条目 | adaptive icon 与 5 组密度齐全 |
 | 桥接逻辑 | `node --check` + 最小 DOM 模拟 | `onState` / `src` / `play` / `pause` / `ended` 全部通过 |
 | 资源引用 | 解析 HTML 本地引用 | 12 个引用全部存在 |
 | 真机运行 | — | **未验证**（本机无 adb 设备） |
 
-产物：`HeoMusic.apk`，1.1 MB，36 个条目，`resources.arsc` 保持未压缩。
+产物：`HeoMusic.apk`，约 440 KB，`resources.arsc` 保持未压缩。字体资源移除后，包体积较 1.2.0 明显下降。
 
 ## 六、风险与遗留
 
@@ -155,7 +155,15 @@ MusicService（前台服务）
 | 1.0.0 | 2026-11-07 | 首个可安装版本：原生前台播放服务、全套保活、WebView 桥接 |
 | 1.1.0 | 2026-11-07 | 恢复 Font Awesome 原生图标；替换应用图标；授权流程改为自动串行；修复 6 项运行时隐患 |
 | 1.2.0 | 2026-12-25 | 修复播放模式与音效；新增手动刷新、远程本地音乐同步、播放次数显示 |
+| 1.3.0 | 2026-12-27 | 内嵌 SVG 图标；移除 Font Awesome 字体；压缩默认封面；队列按需渲染；封面与列表图片懒加载；主封面限制为 `400y400` |
 
+## 八、构建环境
+
+- JDK 17（OpenJDK）
+- Android SDK Platform 35
+- Android Build-Tools 35.0.0
+- 无 Gradle、无 Maven、无 AndroidX
+- 构建命令：`bash build.sh`
 ## 九、1.2.0 修复与功能补全
 
 ### 9.1 播放模式失效
@@ -195,10 +203,29 @@ MusicService（前台服务）
 - `auth.js` 在登录同步、手动同步、开页静默合并后调用 `renderQueue()` 刷新次数；
 - 数据源固定为本地 `PlayStats.counts`（实时），云端同步只负责合并。
 
-## 八、构建环境
+## 十、1.3.0 前端性能优化
 
-- JDK 17（OpenJDK）
-- Android SDK Platform 35
-- Android Build-Tools 35.0.0
-- 无 Gradle、无 Maven、无 AndroidX
-- 构建命令：`bash build.sh`
+APK 内嵌的静态前端同步音乐馆网站的性能优化，同时保留 `bridge.js`、`native-patch.js`、远程配置和原生播放服务的专用逻辑。
+
+### 10.1 图标与资源
+
+- `index.html` 内嵌 16 个 SVG symbol，播放、暂停、列表、搜索、账户、音效、歌词和刷新等图标不再依赖字体文件。
+- 删除本地 Font Awesome CSS 与 4 个 `woff2` 文件，减少 WebView 首屏请求与包体积。
+- 默认封面压缩为 480×480 WebP，约 23 KB。
+
+### 10.2 图片与列表渲染
+
+- 网易云主封面和背景使用 `400y400`，列表与搜索缩略图使用 `100y100`。
+- 队列和搜索图片添加 `loading="lazy"`、`decoding="async"` 以及固定宽高。
+- 桌面队列面板与移动端队列抽屉在打开时才构建列表 DOM，首屏不预先创建数百个隐藏节点。
+
+### 10.3 播放首屏与原生桥接
+
+- `loadTrack` 不再等待歌词请求完成，歌词异步更新，播放器与封面可以更早显示。
+- `native-patch.js` 保留原生播放包装，并同步将封面 URL 限制到 `400y400`。
+- 版本升级为 `versionCode 4`、`versionName 1.3.0`。
+
+### 10.4 验证与边界
+
+- 通过 JavaScript 语法检查、桥接测试、远程配置测试、资源编译、Java 编译、D8、APK 签名和版本清单校验。
+- 真机覆盖安装、锁屏控制、后台播放和厂商电池策略仍需在目标设备确认。

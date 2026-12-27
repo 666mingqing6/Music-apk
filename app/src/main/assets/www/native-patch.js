@@ -37,8 +37,23 @@
     p._teardownAudioGraph = function () { };
     p._getEffectAudioUrl = function (t) { return Promise.resolve((t && t.url) || ''); };
     p._checkCorsSupport = function () { return Promise.resolve(false); };
-    /* 封面解析不阻塞切歌：原生播放模式下直接用原封面地址，避免 loadTrack 的 await 拖慢自动下一首 */
-    p.getHighQualityCover = function (url) { return Promise.resolve(url || ''); };
+    /* 封面解析不阻塞切歌：同步提取真实 CDN 地址并限制到 400x400，避免大封面拖慢 WebView */
+    p.getHighQualityCover = function (url) {
+        var finalUrl = url || '';
+        if (finalUrl.indexOf('type=pic') !== -1) {
+            try {
+                var src = new URL(finalUrl).searchParams.get('src');
+                if (src) finalUrl = src;
+            } catch (e) { }
+        }
+        if (finalUrl.indexOf('http://') === 0) finalUrl = 'https://' + finalUrl.slice(7);
+        if (/param=\d+[xy]\d+/i.test(finalUrl)) {
+            finalUrl = finalUrl.replace(/param=\d+[xy]\d+/gi, 'param=400y400');
+        } else if (/\.126\.net\//.test(finalUrl)) {
+            finalUrl += (finalUrl.indexOf('?') >= 0 ? '&' : '?') + 'param=400y400';
+        }
+        return Promise.resolve(finalUrl);
+    };
     p._recreateAudioElement = function () { };
     p._applyEffectChain = function () { };
     p._disconnectEffectChain = function () { };

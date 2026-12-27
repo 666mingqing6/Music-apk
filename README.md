@@ -11,10 +11,10 @@
 与常见的「WebView 套壳」不同，这里的**音频播放完全运行在原生前台服务中**：WebView 只负责界面与交互，播放器、播放队列、通知栏、锁屏控制、断线重连全部由原生层实现。因此即使 Activity 或 WebView 被系统回收，音乐仍会继续播放并自动连播。
 
 - 包名：`com.heomusic.player`
-- 版本：1.2.0（versionCode 3）
+- 版本：1.3.0（versionCode 4）
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 15（API 35）
-- 安装包：约 1.1 MB
+- 安装包：约 440 KB（1.3.0，调试签名）
 
 ## 功能
 
@@ -29,6 +29,8 @@
 - 手动刷新：一键重新拉取云端网易云歌单与远程本地音乐
 - 本地音乐自动同步上游 `config.js`（代理优先、直连回退、原生 HTTP 兜底）
 - 每首歌显示播放次数（播放列表 + 搜索结果），本地实时计数，同步云端后自动刷新
+- 内嵌 SVG 图标，不加载 Font Awesome 字体资源
+- 播放队列按需渲染，封面与列表缩略图懒加载，网易云主封面限制为 `400y400`
 
 ## 架构
 
@@ -36,7 +38,7 @@
 ┌──────────────────────────────────────────────────────────────┐
 │ MainActivity                                                 │
 │  WebView  ←  https://appassets.androidplatform.net/          │
-│    ├── index.html / modern.css / all.min.css (本地)          │
+│    ├── index.html / modern.css / inline SVG icons             │
 │    ├── bridge.js       把 <audio> 代理为原生播放器的镜像      │
 │    ├── native-patch.js 接管 loadTrack / 音效 / MediaSession   │
 │    └── js/player.js    原有 UI、歌词、洗牌、账户逻辑          │
@@ -134,7 +136,7 @@ bash build.sh
 │   │   ├── BridgeHub.java         服务 → WebView 状态回推
 │   │   └── RestartReceiver.java   被杀后的恢复广播
 │   ├── res                        图标、主题、字符串
-│   └── assets/www                 前端资源（含本地 Font Awesome）
+│   └── assets/www                 前端资源（内嵌 SVG 图标）
 ├── build.sh                       构建脚本
 ├── tools
 │   ├── pack.py                    打包 dex
@@ -156,6 +158,6 @@ bash build.sh
 ## 许可与致谢
 
 - 前端与后端来自 [666mingqing6/Music](https://github.com/666mingqing6/Music) 与 [666mingqing6/meting-api](https://github.com/666mingqing6/meting-api)，遵循其原仓库许可（MIT）。
-- 图标字体：[Font Awesome Free 6.5.1](https://fontawesome.com/)，图标 CC BY 4.0，字体 SIL OFL 1.1。
+- 内嵌图标使用 [Tabler Icons](https://tabler.io/icons)（MIT）与 [Simple Icons](https://simpleicons.org/)（CC0）素材。
 - 图标背景照片：[Unsplash](https://unsplash.com/)，Unsplash License（免费商用）。
 - 本项目仅包含 Android 客户端封装层，不包含任何音乐内容。

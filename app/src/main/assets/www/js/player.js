@@ -72,6 +72,9 @@ class MusicPlayer {
 
         // 列表当前高亮元素（updateQueueHighlight O(1) 用）
         this._activeQueueEls = [];
+        // 队列列表按需渲染的脏标记（初始未渲染）
+        this._queueListDirty = true;
+        this._mobileQueueListDirty = true;
 
         // DOM 元素缓存
         this.els = {};
@@ -92,8 +95,8 @@ class MusicPlayer {
             window.HeoNative.setPlayMode(this.playMode);
         }
 
-        // 加载遮罩不在此处隐藏：由 loadTrack 在歌单/首曲信息/封面图真正加载完成后揭开
-        // （index.html 的 10 秒兜底仅在 player.js 异常时强制隐藏）
+        // 立即揭开遮罩：先绘制 UI 外壳与占位封面，歌单/首曲/歌词异步填充
+        this._revealOnce();
         try {
             await this.loadPlaylist();
             // 旧版以列表索引存的播放计数迁移到 song_key（歌单变动也不丢）
@@ -806,7 +809,7 @@ class MusicPlayer {
         this.els.coverArt.src = coverUrl;
         this.els.bgCover.style.backgroundImage = `url(${coverUrl})`;
 
-        // 更新当前播放项的缩略图（用小尺寸图，与列表一致；主封面用 800y800）
+        // 更新当前播放项的缩略图（用小尺寸图，与列表一致；主封面用 400y400）
         const currentCoverImg = document.querySelector(`.queue-item[data-idx="${this.currentIndex}"] .queue-item-cover`);
         if (currentCoverImg) {
             currentCoverImg.src = this._thumbUrlFor(track);
@@ -843,9 +846,8 @@ class MusicPlayer {
             this.els.audio.src = track.url;
         }
 
-        // 加载歌词
-        await this.loadLyrics(track.lrc);
-        if (loadId !== this._loadId) return;
+        // 加载歌词：不阻塞播放与首屏（loadLyrics 内部用 _lyricLoadId 丢弃过期结果）
+        this.loadLyrics(track.lrc);
 
         // 更新列表高亮
         this.updateQueueHighlight();
@@ -861,9 +863,10 @@ class MusicPlayer {
         this.els.timeCurrent.textContent = '0:00';
         this.els.timeTotal.textContent = '0:00';
 
-        // 重置歌词滚动
+        // 重置歌词滚动（延后到下一帧，避免刚写完进度样式就读取 scrollTop 触发强制同步回流）
         this.currentLyricIndex = -1;
-        this.els.lyricsScroll.scrollTop = 0;
+        const lyricsScrollEl = this.els.lyricsScroll;
+        requestAnimationFrame(() => { lyricsScrollEl.scrollTop = 0; });
 
         // 首屏揭开时机：歌曲信息/音频/歌词已就绪，再等封面图真正加载完成
         // （load 事件，而非仅设置 src），避免"遮罩撤了、封面还在转"的二次加载感
@@ -897,7 +900,7 @@ class MusicPlayer {
         // 网易云 CDN 附加小尺寸参数，避免缩略图加载原图
         if (url.startsWith('http://')) url = 'https://' + url.slice(7);
         if (/\.126\.net\//.test(url)) {
-            const p = 'param=150y150';
+            const p = 'param=100y100';
             url = /([?&])param=\d+[xy]\d+/i.test(url)
                 ? url.replace(/([?&])param=\d+[xy]\d+/i, '$1' + p)
                 : url + (url.includes('?') ? '&' : '?') + p;
@@ -946,11 +949,11 @@ class MusicPlayer {
         // https 升级（网易云 CDN 支持），避免混合内容
         if (finalUrl.startsWith('http://')) finalUrl = 'https://' + finalUrl.slice(7);
 
-        // 替换网易云图片参数为高清（主封面 + 背景共用）
+        // 网易云图片参数：主封面与背景共用 400y400
         if (/param=\d+[xy]\d+/i.test(finalUrl)) {
-            finalUrl = finalUrl.replace(/param=\d+[xy]\d+/gi, 'param=800y800');
+            finalUrl = finalUrl.replace(/param=\d+[xy]\d+/gi, 'param=400y400');
         } else if (/\.126\.net\//.test(finalUrl)) {
-            finalUrl += (finalUrl.includes('?') ? '&' : '?') + 'param=800y800';
+            finalUrl += (finalUrl.includes('?') ? '&' : '?') + 'param=400y400';
         }
 
         this.coverCache.set(url, finalUrl);
@@ -1368,16 +1371,12 @@ class MusicPlayer {
     onPlayStateChange(playing) {
         this.isPlaying = playing;
 
-        // 更新按钮图标
-        const icon = playing ? 'fa-pause' : 'fa-play';
-        if (this.els.btnPlay) {
-            const i = this.els.btnPlay.querySelector('i');
-            if (i) i.className = 'fas ' + icon;
-        }
-        if (this.els.mobileBtnPlay) {
-            const i = this.els.mobileBtnPlay.querySelector('i');
-            if (i) i.className = 'fas ' + icon;
-        }
+        // 更新按钮图标（内嵌 SVG：切换 <use> 引用的 symbol）
+        const iconId = playing ? '#i-pause' : '#i-play';
+        [this.els.btnPlay, this.els.mobileBtnPlay].forEach(btn => {
+            const use = btn && btn.querySelector('.icon use');
+            if (use) use.setAttribute('href', iconId);
+        });
 
         // 封面动画
         if (this.els.coverContainer) {
@@ -2110,7 +2109,7 @@ class MusicPlayer {
         <div class="queue-item" data-idx="${idx}" data-key="${this.escapeHtml(key)}">
             <span class="queue-item-index">${(idx + 1).toString().padStart(2, '0')}</span>
             <div class="queue-item-cover-wrap" style="background: linear-gradient(135deg, #3a3a3a 0%, #2a2a2a 100%);">
-                <img class="queue-item-cover" src="${this.escapeHtml(coverUrl)}" alt="" referrerpolicy="no-referrer" onload="this.style.opacity=1;this.style.display=''" onerror="this.style.opacity='0'">
+                <img class="queue-item-cover" src="${this.escapeHtml(coverUrl)}" alt="" width="44" height="44" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.style.opacity=1;this.style.display=''" onerror="this.style.opacity='0'">
                 <span class="queue-item-cover-placeholder">♪</span>
             </div>
             <div class="queue-item-info">
@@ -2128,13 +2127,32 @@ class MusicPlayer {
         this._playlistVersion++;
         this.els.queueCount.textContent = this.playlist.length + ' 首歌曲';
 
-        const html = this.playlist.map((track, idx) => this._queueItemHtml(track, idx)).join('');
-        // 点击处理由 bindEvents 中的事件委托完成，无需逐项绑定
-        this.els.queueList.innerHTML = html;
-        if (this.els.mobileQueueList) {
-            this.els.mobileQueueList.innerHTML = html;
-        }
+        // 列表按需渲染：仅在面板/抽屉可见时构建 DOM。
+        // 首屏不解析 300+ 项 ×2（桌面列表面板 + 移动端抽屉）的节点，显著降低主线程样式与布局耗时。
+        this._queueListDirty = true;
+        this._mobileQueueListDirty = true;
+        this._renderQueueIfNeeded();
+    }
 
+    _renderQueueIfNeeded() {
+        const desktopVisible = !!(this.els.panelQueue && this.els.panelQueue.classList.contains('active'));
+        const mobileVisible = !!(this.els.mobileQueueDrawer && this.els.mobileQueueDrawer.classList.contains('active'));
+        if (!desktopVisible && !mobileVisible) return;
+
+        let html = null;
+        const getHtml = () => {
+            if (html === null) html = this.playlist.map((track, idx) => this._queueItemHtml(track, idx)).join('');
+            return html;
+        };
+        // 点击处理由 bindEvents 中的事件委托完成，无需逐项绑定
+        if (desktopVisible && this._queueListDirty && this.els.queueList) {
+            this.els.queueList.innerHTML = getHtml();
+            this._queueListDirty = false;
+        }
+        if (mobileVisible && this._mobileQueueListDirty && this.els.mobileQueueList) {
+            this.els.mobileQueueList.innerHTML = getHtml();
+            this._mobileQueueListDirty = false;
+        }
         this.updateQueueHighlight();
     }
 
@@ -2232,7 +2250,7 @@ class MusicPlayer {
             const count = (key && this.stats) ? this.stats.get(key) : 0;
             return `
             <div class="search-result-item" data-id="${this.escapeHtml(t.id || '')}" data-source="${this.escapeHtml(t.source || 'netease')}" data-picid="${this.escapeHtml(t.pic_id || '')}" data-lyricid="${this.escapeHtml(t.lyric_id || '')}">
-                <img class="search-result-cover" alt="" data-picid="${this.escapeHtml(t.pic_id || '')}" onload="this.style.display=''" onerror="this.style.display='none'">
+                <img class="search-result-cover" alt="" width="44" height="44" loading="lazy" decoding="async" data-picid="${this.escapeHtml(t.pic_id || '')}" onload="this.style.display=''" onerror="this.style.display='none'">
                 <div class="search-result-info">
                     <div class="search-result-name">${this.escapeHtml(t.name || '')}</div>
                     <div class="search-result-artist">${this.escapeHtml(t.artist || '')}</div>
@@ -2353,7 +2371,7 @@ class MusicPlayer {
     _loadCover(img) {
         const picId = img.dataset.picid;
         if (!picId) return;
-        img.src = this._neteaseCoverUrl(picId, 300);
+        img.src = this._neteaseCoverUrl(picId, 100);
     }
     
     async playSearchResult(track) {
@@ -2399,8 +2417,11 @@ class MusicPlayer {
             // 增量追加到列表（避免 300+ 项全量重建 DOM）；歌单变动，洗牌队列下轮重建
             this._playlistVersion++;
             const itemHtml = this._queueItemHtml(newTrack, newIndex);
-            this.els.queueList.insertAdjacentHTML('beforeend', itemHtml);
-            if (this.els.mobileQueueList) {
+            // 列表尚未渲染（按需渲染）时只置脏标记，打开面板/抽屉时会连同新曲一起渲染
+            if (!this._queueListDirty && this.els.queueList) {
+                this.els.queueList.insertAdjacentHTML('beforeend', itemHtml);
+            }
+            if (!this._mobileQueueListDirty && this.els.mobileQueueList) {
                 this.els.mobileQueueList.insertAdjacentHTML('beforeend', itemHtml);
             }
             this.els.queueCount.textContent = this.playlist.length + ' 首歌曲';
@@ -2424,6 +2445,9 @@ class MusicPlayer {
         this.els.panelQueue.classList.toggle('active', panel === 'queue');
         const panelSearch = document.getElementById('panel-search');
         if (panelSearch) panelSearch.classList.toggle('active', panel === 'search');
+
+        // 队列面板首次可见时才渲染列表（按需渲染）
+        if (panel === 'queue') this._renderQueueIfNeeded();
         
         // 切换到搜索面板时聚焦输入框
         if (panel === 'search' && this.els.searchInput) {
@@ -2455,6 +2479,8 @@ class MusicPlayer {
         if (this.els.mobileQueueDrawer) {
             this.els.mobileQueueDrawer.classList.add('active');
         }
+        // 抽屉首次可见时才渲染列表（按需渲染）
+        this._renderQueueIfNeeded();
     }
     
     openMobileSearch() {

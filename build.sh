@@ -45,7 +45,7 @@ echo "[3/8] aapt2 link"
     -A "$(w "$SRC/assets")" \
     --auto-add-overlay \
     --min-sdk-version 26 --target-sdk-version 35 \
-    --version-code 3 --version-name 1.2.0
+    --version-code 4 --version-name 1.3.0
 
 echo "[4/8] javac"
 (cd "$SRC/java" && "$JDK/javac$EXE" -source 8 -target 8 -encoding UTF-8 \
