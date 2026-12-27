@@ -39,6 +39,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Restore persistent signing keystore
+        if: steps.check.outputs.exists == 'false'
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+        run: |
+          : "${SIGNING_KEYSTORE_BASE64:?Missing SIGNING_KEYSTORE_BASE64 repository secret}"
+          : "${SIGNING_STORE_PASS:?Missing SIGNING_STORE_PASS repository secret}"
+          : "${SIGNING_KEY_ALIAS:?Missing SIGNING_KEY_ALIAS repository secret}"
+          : "${SIGNING_KEY_PASS:?Missing SIGNING_KEY_PASS repository secret}"
+          mkdir -p keystore
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > keystore/debug.keystore
+          chmod 600 keystore/debug.keystore
+          test -s keystore/debug.keystore
+
       - name: Prepare Android SDK
         if: steps.check.outputs.exists == 'false'
         run: |
@@ -55,7 +72,22 @@ jobs:
 
       - name: Build APK
         if: steps.check.outputs.exists == 'false'
+        env:
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
         run: bash build.sh
+
+      - name: Verify persistent signing certificate
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          CERT=$(
+            java -jar _toolchain/sdk/build-tools/android-15/lib/apksigner.jar \
+              verify --print-certs HeoMusic.apk \
+              | sed -n 's/.*SHA-256 digest: //p' \
+              | head -1
+          )
+          test "$CERT" = "242e2e3320f328a6b3924dfef6cc6378fdbc395bab7bf315aba385626e8a87b8"
 
       - name: Publish Release
         if: steps.check.outputs.exists == 'false'

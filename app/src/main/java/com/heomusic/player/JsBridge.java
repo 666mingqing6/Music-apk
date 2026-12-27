@@ -11,6 +11,9 @@ import java.net.URL;
 /** WebView -> 原生服务。所有指令都以 startForegroundService 动作形式发出，
  *  不依赖服务实例，因此服务被重建后依然可以重新接管播放。 */
 public class JsBridge {
+    public static final int PROTOCOL_VERSION = BridgeHub.PROTOCOL_VERSION;
+    public static final String E_PROTOCOL_VERSION = BridgeHub.PROTOCOL_VERSION_FIELD;
+
     private final MainActivity activity;
 
     public JsBridge(MainActivity a) { this.activity = a; }
@@ -21,6 +24,8 @@ public class JsBridge {
         Intent i = new Intent(activity, MusicService.class);
         i.setAction(action);
         if (f != null) f.fill(i);
+        // Keep every legacy extra unchanged and add the negotiated bridge version.
+        i.putExtra(E_PROTOCOL_VERSION, PROTOCOL_VERSION);
         activity.dispatchService(i);
     }
 
@@ -36,8 +41,9 @@ public class JsBridge {
     public void hello() {
         // 只在服务已存在时请求状态刷新，避免页面刚加载就凭空启动一个空的前台服务
         if (MusicService.instance() == null) return;
-        activity.dispatchService(new Intent(activity, MusicService.class)
-                .setAction(MusicService.A_HELLO));
+        Intent i = new Intent(activity, MusicService.class).setAction(MusicService.A_HELLO);
+        i.putExtra(E_PROTOCOL_VERSION, PROTOCOL_VERSION);
+        activity.dispatchService(i);
     }
 
     @JavascriptInterface
@@ -145,10 +151,14 @@ public class JsBridge {
     @JavascriptInterface
     public void requestKeepAlive() { activity.showKeepAliveGuide(true); }
 
+    /** Lets a newer page discover the bridge contract without breaking old pages. */
+    @JavascriptInterface
+    public int getProtocolVersion() { return PROTOCOL_VERSION; }
+
     /** UI 重连时读取当前播放状态（秒）。 */
     @JavascriptInterface
     public String getStateJson() {
         MusicService s = MusicService.instance();
-        return s == null ? "{}" : s.snapshotJson();
+        return BridgeHub.withProtocolVersion(s == null ? "{}" : s.snapshotJson());
     }
 }

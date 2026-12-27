@@ -1,3 +1,26 @@
+## HeoMusic Android 1.3.1
+
+### 签名与升级说明
+
+- 本版本切换到持久化 APK 签名证书。由于 v1.3.0 使用的临时证书无法复用，已经安装 v1.3.0 的设备需要卸载一次，再安装 v1.3.1。
+- 从 v1.3.1 起，本地构建与 GitHub Actions 使用同一份持久化签名证书，后续版本可以直接覆盖安装。
+- 本地运行 `build.sh` 时，需让 `keystore/debug.keystore` 与 `SIGNING_STORE_PASS`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASS` 三个环境变量对应同一份签名材料。
+- CI 需要配置 `SIGNING_KEYSTORE_BASE64`、`SIGNING_STORE_PASS`、`SIGNING_KEY_ALIAS` 和 `SIGNING_KEY_PASS` 四个 Actions Secrets。不要把 keystore 或密码提交到仓库。
+
+### 性能优化
+
+- 前端图标改为内嵌 SVG，移除 Font Awesome CSS 与字体资源。
+- 默认占位封面压缩，网易云主封面限制为 `400y400`。
+- 播放队列改为打开桌面面板或移动端抽屉时按需渲染，队列与搜索封面启用懒加载并声明尺寸。
+- 保留原生前台播放、播放模式、音效、刷新、播放次数和后台保活功能。
+
+### 验证
+
+- 已通过 JavaScript 语法检查、APK 构建、`aapt2 dump badging` 与 `apksigner verify`。
+- 真机播放、锁屏和厂商后台策略仍需在目标设备确认。
+
+---
+
 ## HeoMusic Android 1.3.0
 
 ### 性能优化

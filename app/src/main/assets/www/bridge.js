@@ -5,6 +5,7 @@
  */
 (function () {
     'use strict';
+    var PROTOCOL_VERSION = 1;
     var audio = document.getElementById('audio-player');
     if (!audio) return;
     var N = window.HeoNative;
@@ -104,6 +105,7 @@
     audio.load = function () { /* 由 src setter 驱动原生服务 */ };
 
     window.HeoBridge = {
+        protocolVersion: PROTOCOL_VERSION,
         onState: function (st) {
             if (!st) return;
             S.pos = Number(st.pos) || 0;
@@ -173,7 +175,14 @@
                     }
                 } catch (err) { }
             } else if (name === 'error') {
-                errObj = { code: 4, message: '播放失败，正在重试' };
+                // New error payloads carry protocolVersion/code/action. Legacy null
+                // payloads retain their existing media error behavior.
+                var detail = data && typeof data === 'object' ? data : null;
+                errObj = {
+                    code: detail && detail.code != null ? detail.code : 4,
+                    message: detail && detail.message ? detail.message : '播放失败，正在重试'
+                };
+                if (detail && detail.action != null) errObj.action = detail.action;
                 fire('error');
             } else if (name === 'stopped') {
                 S.playing = false;

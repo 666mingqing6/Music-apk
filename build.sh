@@ -20,6 +20,18 @@ OUT="$ROOT/app/build"
 APK="$ROOT/HeoMusic.apk"
 KS="$ROOT/keystore/debug.keystore"
 
+# Signing material must be supplied by the caller. CI restores the same
+# keystore used for local releases from GitHub Actions Secrets. Never create a
+# replacement key here because that would make upgrades uninstallable.
+: "${SIGNING_STORE_PASS:?SIGNING_STORE_PASS must be set}"
+: "${SIGNING_KEY_ALIAS:?SIGNING_KEY_ALIAS must be set}"
+: "${SIGNING_KEY_PASS:?SIGNING_KEY_PASS must be set}"
+if [ ! -f "$KS" ]; then
+    echo "Signing keystore not found at $KS" >&2
+    echo "Restore the persistent keystore before running build.sh" >&2
+    exit 1
+fi
+
 if [ -f "$BT/aapt2.exe" ]; then EXE=".exe"; else EXE=""; fi
 if command -v cygpath >/dev/null 2>&1; then
     w() { cygpath -w "$1"; }
@@ -72,15 +84,10 @@ echo "[6/8] pack dex into apk"
     "$(w "$OUT/dex/classes.dex")" "$(w "$OUT/unsigned.apk")"
 
 echo "[7/8] zipalign + sign"
-if [ ! -f "$KS" ]; then
-    "$JDK/keytool$EXE" -genkeypair -v -keystore "$(w "$KS")" \
-        -alias heomusic -keyalg RSA -keysize 2048 -validity 10000 \
-        -storepass android -keypass android -storetype PKCS12 \
-        -dname "CN=HeoMusic, OU=Dev, O=HeoMusic, L=CN, ST=CN, C=CN" >/dev/null 2>&1
-fi
 "$BT/zipalign$EXE" -f 4 "$(w "$OUT/unsigned.apk")" "$(w "$OUT/aligned.apk")"
 "$JDK/java$EXE" -jar "$(w "$BT/lib/apksigner.jar")" sign \
-    --ks "$(w "$KS")" --ks-pass pass:android --key-pass pass:android \
+    --ks "$(w "$KS")" --ks-key-alias "$SIGNING_KEY_ALIAS" \
+    --ks-pass env:SIGNING_STORE_PASS --key-pass env:SIGNING_KEY_PASS \
     --v1-signing-enabled false --v2-signing-enabled true \
     --out "$(w "$APK")" "$(w "$OUT/aligned.apk")"
 

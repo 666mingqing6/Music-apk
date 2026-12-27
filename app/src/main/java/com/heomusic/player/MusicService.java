@@ -279,6 +279,9 @@ public class MusicService extends Service {
                 acquireLocks();
                 requestFocus();
             }
+        } else {
+            // Keep service-side action failures observable through the same bridge event.
+            BridgeHub.get().unknownAction(a);
         }
     }
 
