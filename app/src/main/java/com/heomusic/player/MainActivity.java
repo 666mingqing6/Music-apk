@@ -210,6 +210,7 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 if (u == null) return false;
+                if (!isAllowedNavigationScheme(u.getScheme())) return true;
                 if (ASSET_HOST.equals(u.getHost())) return false;
                 try {
                     Intent i = new Intent(Intent.ACTION_VIEW, u);
@@ -219,6 +220,10 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+    }
+
+    private static boolean isAllowedNavigationScheme(String scheme) {
+        return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
     }
 
     private void restoreSnapshot(WebView target, String snapshot) {

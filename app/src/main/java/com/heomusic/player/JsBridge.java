@@ -7,12 +7,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
 
 /** WebView -> 原生服务。所有指令都以 startForegroundService 动作形式发出，
  *  不依赖服务实例，因此服务被重建后依然可以重新接管播放。 */
 public class JsBridge {
     public static final int PROTOCOL_VERSION = BridgeHub.PROTOCOL_VERSION;
     public static final String E_PROTOCOL_VERSION = BridgeHub.PROTOCOL_VERSION_FIELD;
+    private static final int FETCH_CONNECT_TIMEOUT_MS = 6000;
+    private static final int FETCH_READ_TIMEOUT_MS = 8000;
+    private static final int FETCH_MAX_RESPONSE_BYTES = 1024 * 1024;
 
     private final MainActivity activity;
 
@@ -115,26 +119,33 @@ public class JsBridge {
             if (!"https".equalsIgnoreCase(parsed.getProtocol())
                     || !isAllowedConfigHost(parsed.getHost())) return "";
             conn = (HttpURLConnection) parsed.openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(8000);
+            conn.setConnectTimeout(FETCH_CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(FETCH_READ_TIMEOUT_MS);
             // Do not follow redirects automatically. The allowlist applies to every
             // request origin, and a redirect target must not become an implicit proxy.
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", "HeoMusic/1.3.0");
-            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept", "text/plain, text/javascript, application/javascript");
+            conn.setRequestProperty("Accept-Encoding", "identity");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
-            InputStream in = conn.getInputStream();
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int len, total = 0;
-            while ((len = in.read(buf)) > 0) {
-                total += len;
-                if (total > 1024 * 1024) break;
-                bos.write(buf, 0, len);
+            if (!isAllowedTextContentType(conn.getContentType())) return "";
+            long declaredLength = conn.getContentLengthLong();
+            if (declaredLength > FETCH_MAX_RESPONSE_BYTES) return "";
+            int initialCapacity = declaredLength > 0
+                    ? (int) Math.min(declaredLength, FETCH_MAX_RESPONSE_BYTES) : 8192;
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream(initialCapacity);
+                byte[] buf = new byte[8192];
+                int len, total = 0;
+                while ((len = in.read(buf)) != -1) {
+                    if (len == 0) continue;
+                    if (len > FETCH_MAX_RESPONSE_BYTES - total) return "";
+                    bos.write(buf, 0, len);
+                    total += len;
+                }
+                return new String(bos.toByteArray(), "UTF-8");
             }
-            in.close();
-            return new String(bos.toByteArray(), "UTF-8");
         } catch (Throwable t) {
             return "";
         } finally {
@@ -146,6 +157,15 @@ public class JsBridge {
     private static boolean isAllowedConfigHost(String host) {
         return "proxy.646474.xyz".equalsIgnoreCase(host)
                 || "raw.githubusercontent.com".equalsIgnoreCase(host);
+    }
+
+    private static boolean isAllowedTextContentType(String contentType) {
+        if (contentType == null) return false;
+        String mime = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return "text/plain".equals(mime)
+                || "text/javascript".equals(mime)
+                || "application/javascript".equals(mime)
+                || "application/x-javascript".equals(mime);
     }
 
     @JavascriptInterface

@@ -15,6 +15,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check frontend release invariants
+        run: node tools/check_release_invariants.js
+
       - name: Read version
         id: ver
         run: |
