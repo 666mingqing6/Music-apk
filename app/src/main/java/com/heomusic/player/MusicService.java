@@ -127,6 +127,13 @@ public class MusicService extends Service {
     private volatile boolean pendingAutoStart = true;
     private volatile boolean completionPending = false;
 
+    private static final String COMPLETION_IDLE = "idle";
+    private static final String COMPLETION_WAITING_WEBVIEW = "waiting_webview";
+    private static final String COMPLETION_FALLBACK = "fallback";
+    private static final String COMPLETION_REPLAY = "replay";
+    private static final String COMPLETION_SWITCH = "switch";
+    private String completionState = COMPLETION_IDLE;
+
     private int buffered = 0;
     private int retryCount = 0;
     private long savedPosMs = 0;
@@ -230,6 +237,7 @@ public class MusicService extends Service {
             focusPaused = false;
             completionPending = false;
             if (completionTask != null) handler.removeCallbacks(completionTask);
+            logCompletionState(COMPLETION_IDLE, "play_command");
             if (player == null && !currentUrl.isEmpty()) {
                 acquireLocks();
                 prepare(currentUrl, savedPosMs, true);
@@ -305,6 +313,7 @@ public class MusicService extends Service {
         currentArtist = artist;
         currentCover = cover;
         if (index >= 0) currentIndex = index;
+        logCompletionState(COMPLETION_IDLE, "play_track");
         savedPosMs = pos;
         retryCount = 0;
         persist();
@@ -380,6 +389,7 @@ public class MusicService extends Service {
         if (player == null || !prepared || userStopped) return;
         completionPending = false;
         if (completionTask != null) handler.removeCallbacks(completionTask);
+        logCompletionState(COMPLETION_IDLE, "playback_started");
         try {
             player.start();
             playing = true;
@@ -404,10 +414,21 @@ public class MusicService extends Service {
         pushState();
     }
 
+    private void logCompletionState(String next, String reason) {
+        String previous = completionState;
+        completionState = next;
+        Log.i(TAG, "completion_state=" + next
+                + " previous=" + previous
+                + " reason=" + reason
+                + " pending=" + completionPending
+                + " index=" + currentIndex);
+    }
+
     private void onTrackCompleted() {
         playing = false;
         savedPosMs = 0;
         completionPending = true;
+        logCompletionState(COMPLETION_WAITING_WEBVIEW, "track_completed");
         pushState();
         // 先让 WebView 决定下一首（加权洗牌 / 单曲循环 / 顺序由 JS 主导）
         BridgeHub.get().event("ended", null);
@@ -415,15 +436,27 @@ public class MusicService extends Service {
         completionTask = new Runnable() {
             @Override public void run() {
                 // WebView 已被回收 / 8 秒未响应：服务按当前播放模式兜底续播
-                if (!completionPending || userStopped || userPaused) return;
+                if (!completionPending || userStopped || userPaused) {
+                    String reason = !completionPending ? "already_handled"
+                            : (userStopped ? "user_stopped" : "user_paused");
+                    logCompletionState(COMPLETION_IDLE, "fallback_suppressed_" + reason);
+                    return;
+                }
                 completionPending = false;
+                logCompletionState(COMPLETION_FALLBACK, "webview_timeout");
                 if ("repeat-one".equals(playMode)) {
+                    logCompletionState(COMPLETION_REPLAY, "repeat_one");
                     try { if (player != null) player.seekTo(0); } catch (Exception ignored) { }
                     startPlayback();
                     return;
                 }
-                if (!queue.isEmpty()) skip(1);
-                else prepare(currentUrl, 0, true);
+                if (!queue.isEmpty()) {
+                    logCompletionState(COMPLETION_SWITCH, "queue_fallback");
+                    skip(1);
+                } else {
+                    logCompletionState(COMPLETION_REPLAY, "single_track_fallback");
+                    prepare(currentUrl, 0, true);
+                }
             }
         };
         handler.postDelayed(completionTask, 8000);
@@ -447,6 +480,7 @@ public class MusicService extends Service {
         }
         Track t = queue.get(ni);
         completionPending = false;
+        logCompletionState(COMPLETION_IDLE, "skip_" + delta);
         // 服务直接播放，不依赖界面是否还活着
         playTrackInternal(t.url, t.title, t.artist, t.cover, ni, 0);
         try {
@@ -479,6 +513,7 @@ public class MusicService extends Service {
         setUserStopped(true);
         completionPending = false;
         if (completionTask != null) handler.removeCallbacks(completionTask);
+        logCompletionState(COMPLETION_IDLE, "stop_command");
         if (retryTask != null) handler.removeCallbacks(retryTask);
         releasePlayer();
         releaseLocks();

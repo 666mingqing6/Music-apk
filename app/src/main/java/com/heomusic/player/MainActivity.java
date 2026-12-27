@@ -21,6 +21,9 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.RenderProcessGoneDetail;
+
+import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,12 +45,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        web = new WebView(this);
-        setContentView(web);
-        configureWebView(web);
-        BridgeHub.get().attach(web);
-        web.addJavascriptInterface(new JsBridge(this), "HeoNative");
-        web.loadUrl(BASE_URL + "index.html");
+        installWebView(null);
         // 等界面起来后自动串行触发系统授权，而不是只弹一个说明让用户自己找
         web.postDelayed(new Runnable() {
             @Override public void run() {
@@ -83,6 +81,25 @@ public class MainActivity extends Activity {
         super.onPause();
         // 后台不再每秒注入状态，省电；服务照常独立播放
         BridgeHub.get().detach();
+    }
+
+    /**
+     * Renderer death invalidates the old WebView. Recreate it and keep the
+     * playback service alive, then restore the last service snapshot after the
+     * replacement page has installed its JavaScript bridge.
+     */
+    private boolean handleRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+        if (view != null && view != web) return true;
+        String snapshot = serviceSnapshot();
+        BridgeHub.get().detach();
+        if (view != null) {
+            try { view.stopLoading(); } catch (Throwable ignored) { }
+            try { view.destroy(); } catch (Throwable ignored) { }
+        }
+        if (web == view) web = null;
+        if (isFinishing() || isDestroyed()) return true;
+        installWebView(snapshot);
+        return true;
     }
 
     @Override
@@ -121,9 +138,29 @@ public class MainActivity extends Activity {
         return new Intent(this, MusicService.class).setAction(action);
     }
 
+    private String serviceSnapshot() {
+        MusicService service = MusicService.instance();
+        if (service == null) return null;
+        try {
+            return service.snapshotJson();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void installWebView(final String snapshot) {
+        WebView replacement = new WebView(this);
+        web = replacement;
+        setContentView(replacement);
+        configureWebView(replacement, snapshot);
+        BridgeHub.get().attach(replacement);
+        replacement.addJavascriptInterface(new JsBridge(this), "HeoNative");
+        replacement.loadUrl(BASE_URL + "index.html");
+    }
+
     // ---------------- WebView ----------------
 
-    private void configureWebView(WebView w) {
+    private void configureWebView(final WebView w, final String snapshot) {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);   // 歌单缓存 / 播放计数 / token 全靠它
@@ -140,6 +177,28 @@ public class MainActivity extends Activity {
         w.setBackgroundColor(0xFF050505);
         w.setWebChromeClient(new WebChromeClient());
         w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return handleRenderProcessGone(view, detail);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (view != web || snapshot == null || snapshot.trim().isEmpty()) return;
+                restoreSnapshot(view, snapshot);
+                requestServiceState();
+                // The first callback can precede async playlist initialization.
+                // Repeat once so the restored index is applied after the page is ready.
+                view.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (w != web || isFinishing() || isDestroyed()) return;
+                        restoreSnapshot(w, snapshot);
+                        requestServiceState();
+                    }
+                }, 600);
+            }
+
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
@@ -160,6 +219,25 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+    }
+
+    private void restoreSnapshot(WebView target, String snapshot) {
+        if (target == null || snapshot == null || snapshot.trim().isEmpty()) return;
+        try {
+            String quoted = JSONObject.quote(snapshot);
+            String js = "(function(s){try{" +
+                    "var st=JSON.parse(s);" +
+                    "if(window.HeoBridge&&window.HeoBridge.onState)" +
+                    "window.HeoBridge.onState(st);" +
+                    "}catch(e){}})(" + quoted + ")";
+            target.evaluateJavascript(js, null);
+        } catch (Throwable ignored) { }
+    }
+
+    private void requestServiceState() {
+        if (MusicService.instance() != null) {
+            dispatchService(serviceIntent(MusicService.A_HELLO));
+        }
     }
 
     private WebResourceResponse asset(String path) {
