@@ -161,3 +161,7 @@ bash build.sh
 - 内嵌图标使用 [Tabler Icons](https://tabler.io/icons)（MIT）与 [Simple Icons](https://simpleicons.org/)（CC0）素材。
 - 图标背景照片：[Unsplash](https://unsplash.com/)，Unsplash License（免费商用）。
 - 本项目仅包含 Android 客户端封装层，不包含任何音乐内容。
+
+### 1.3.0 安全与构建加固（源码续接）
+
+当前源码已补充 WebView HTTPS-only、关闭 file URL 跨域访问、关闭应用备份、限制原生远程配置回退主机，并在 Activity 销毁时释放 WebView。`build.sh` 现在从 AndroidManifest 读取唯一版本号并在产物中回读校验。该批安全补丁已完成静态验证，是否升为 1.3.1 生成新的 GitHub Release 需要单独决定，现有 v1.3.0 Release 不会被同名流程覆盖。

@@ -329,7 +329,7 @@ public class MusicService extends Service {
             player = mp;
             mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
             Map<String, String> headers = new HashMap<String, String>();
-            headers.put("User-Agent", "Mozilla/5.0 (Linux; Android) HeoMusic/1.0");
+            headers.put("User-Agent", "Mozilla/5.0 (Linux; Android) HeoMusic/1.3.0");
             headers.put("Referer", "https://music.163.com/");
             mp.setDataSource(this, Uri.parse(url), headers);
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {

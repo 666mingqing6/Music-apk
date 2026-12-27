@@ -105,11 +105,16 @@ public class JsBridge {
         if (url == null || url.isEmpty()) return "";
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
+            URL parsed = new URL(url);
+            if (!"https".equalsIgnoreCase(parsed.getProtocol())
+                    || !isAllowedConfigHost(parsed.getHost())) return "";
+            conn = (HttpURLConnection) parsed.openConnection();
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "HeoMusic/1.2");
+            // Do not follow redirects automatically. The allowlist applies to every
+            // request origin, and a redirect target must not become an implicit proxy.
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "HeoMusic/1.3.0");
             conn.setRequestProperty("Accept", "*/*");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return "";
@@ -129,6 +134,12 @@ public class JsBridge {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** 原生回退只服务于 config.js 中声明的两个 HTTPS 来源，避免桥接被当作任意 URL 代理。 */
+    private static boolean isAllowedConfigHost(String host) {
+        return "proxy.646474.xyz".equalsIgnoreCase(host)
+                || "raw.githubusercontent.com".equalsIgnoreCase(host);
     }
 
     @JavascriptInterface

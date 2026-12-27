@@ -88,6 +88,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         BridgeHub.get().detach();
+        if (web != null) {
+            try { web.stopLoading(); } catch (Throwable ignored) { }
+            try { web.destroy(); } catch (Throwable ignored) { }
+            web = null;
+        }
         super.onDestroy();
     }
 
@@ -124,11 +129,14 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);   // 歌单缓存 / 播放计数 / token 全靠它
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        // 所有接口、音源和远程配置均使用 HTTPS，禁止降级到明文资源。
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " HeoMusic/1.0");
+        s.setUserAgentString(s.getUserAgentString() + " HeoMusic/1.3.0");
         w.setBackgroundColor(0xFF050505);
         w.setWebChromeClient(new WebChromeClient());
         w.setWebViewClient(new WebViewClient() {
