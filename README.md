@@ -11,7 +11,7 @@
 与常见的「WebView 套壳」不同，这里的**音频播放完全运行在原生前台服务中**：WebView 只负责界面与交互，播放器、播放队列、通知栏、锁屏控制、断线重连全部由原生层实现。因此即使 Activity 或 WebView 被系统回收，音乐仍会继续播放并自动连播。
 
 - 包名：`com.heomusic.player`
-- 版本：1.3.0（versionCode 4）
+- 版本：1.3.2（versionCode 6）
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 15（API 35）
 - 安装包：约 440 KB（1.3.0，调试签名）

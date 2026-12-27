@@ -362,7 +362,7 @@ public class MusicService extends Service {
                 conn.setRequestMethod("HEAD");
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) HeoMusic/1.3.1");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) HeoMusic/1.3.2");
                 conn.setRequestProperty("Referer", "https://music.163.com/");
                 int code = conn.getResponseCode();
                 String location = conn.getHeaderField("Location");

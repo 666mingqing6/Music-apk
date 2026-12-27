@@ -2,7 +2,7 @@
 
 - 项目：HeoMusic for Android（`com.heomusic.player`）
 - 上游：`666mingqing6/Music`（前端）、`666mingqing6/meting-api`（后端）
-- 版本：1.3.0（versionCode 4）
+- 版本：1.3.2（versionCode 6）
 - 日期：2026-12-27
 
 ---

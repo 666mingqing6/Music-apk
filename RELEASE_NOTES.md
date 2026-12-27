@@ -1,3 +1,20 @@
+## HeoMusic Android 1.3.2
+
+### 修复
+
+- **真机播放无响应 / 进度条不走**：在 `usesCleartextTraffic=false` 安全策略下，`MediaPlayer` 原先的 `setDataSource(Context, Uri, headers)` 对普通 HTTPS 音频地址报 `No content provider`，且 meting-api → CDN 的重定向链末端为 HTTP 地址而被明文策略阻断。现改为异步解析受限 HTTPS 重定向链（最多 6 跳、HTTP Location 升级 HTTPS、用 `prepareGeneration` 丢弃过期解析）后调用 `setDataSource(String)`，不放松明文流量限制。
+- 真机已验证：点击播放后音频正常出声、进度条连续前进，暂停/恢复/切歌均正常，`MediaSession` 处于 `PLAYING` 状态。
+
+### 升级说明
+
+- 与 v1.3.1 使用同一份持久化签名证书，可直接覆盖安装，无需卸载。
+
+### 验证
+
+- `node --check`、全部 Node 夹具测试与 `check_release_invariants.js` PASS；稳定签名构建通过 `aapt2 dump badging` 与 `apksigner verify`（v2/v3）。
+
+---
+
 ## HeoMusic Android 1.3.1
 
 ### 签名与升级说明
