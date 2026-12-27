@@ -48,23 +48,49 @@ function runFrontendParity(root) {
     }
 }
 
+function checkApkInvariants(root, apkIndex) {
+    const apkWww = path.dirname(apkIndex);
+    const apkHtml = read(apkIndex);
+    const apkCss = read(path.join(apkWww, 'css', 'modern.css'));
+    const apkConfig = read(path.join(apkWww, 'config.js'));
+
+    const symbols = [...apkHtml.matchAll(/<symbol\s+id="([^"]+)"/g)].map(m => m[1]);
+    if (symbols.length === 0) fail('APK index has no SVG symbols');
+    for (const marker of ['bridge.js', 'native-patch.js', 'config.js']) {
+        if (!apkHtml.includes(marker)) fail(`APK script marker missing: ${marker}`);
+    }
+    if (!apkConfig.includes('remoteConfigUrls')) fail('APK config missing remoteConfigUrls');
+    if (/all\.min\.css|fa-(?:solid|regular|brands)-/.test(apkHtml + apkCss)) {
+        fail('APK still references Font Awesome CSS or font files');
+    }
+}
+
 try {
     const root = path.resolve(option('--root') || repositoryRoot);
+    const websiteRoot = path.resolve(root, '_upstream', 'Music-repo');
     const websiteIndex = path.resolve(option('--website-index')
-        || path.join(root, '_upstream', 'Music-repo', 'index.html'));
+        || path.join(websiteRoot, 'index.html'));
     const apkIndex = path.resolve(option('--apk-index')
         || path.join(root, 'app', 'src', 'main', 'assets', 'www', 'index.html'));
 
-    if (!args.includes('--skip-parity')) runFrontendParity(root);
-
-    const website = cacheVersions(websiteIndex);
+    const hasWebsite = fs.existsSync(websiteIndex);
     const apk = cacheVersions(apkIndex);
-    if (website.version !== apk.version) {
-        fail(`website/APK cache version mismatch: ${website.version} vs ${apk.version}`);
-    }
+    checkApkInvariants(root, apkIndex);
 
-    console.log(`PASS: frontend parity and synchronized ?v=${website.version}`
-        + ` (${website.count} website refs, ${apk.count} APK refs)`);
+    if (!hasWebsite) {
+        console.log('SKIP: website checkout (_upstream/Music-repo) unavailable in CI;'
+            + ' APK-only release invariants enforced.');
+        console.log(`PASS: APK-only release invariants with ?v=${apk.version}`
+            + ` (${apk.count} APK refs)`);
+    } else {
+        if (!args.includes('--skip-parity')) runFrontendParity(root);
+        const website = cacheVersions(websiteIndex);
+        if (website.version !== apk.version) {
+            fail(`website/APK cache version mismatch: ${website.version} vs ${apk.version}`);
+        }
+        console.log(`PASS: frontend parity and synchronized ?v=${website.version}`
+            + ` (${website.count} website refs, ${apk.count} APK refs)`);
+    }
 } catch (error) {
     console.error(`FAIL: ${error.message}`);
     process.exitCode = 1;
