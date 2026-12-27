@@ -28,7 +28,6 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.net.NetworkRequest;
-import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -41,10 +40,10 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 原生前台播放服务：音频播放与 WebView 完全解耦。
@@ -137,6 +136,7 @@ public class MusicService extends Service {
     private int buffered = 0;
     private int retryCount = 0;
     private long savedPosMs = 0;
+    private long prepareGeneration = 0;
     private String currentEffect = "none";
     private String playMode = "shuffle";
 
@@ -336,14 +336,60 @@ public class MusicService extends Service {
         pendingAutoStart = autoStart;
         releasePlayer();
         buffered = 0;
+        final long generation = ++prepareGeneration;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final String sourceUrl = resolveMediaUrl(url);
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        if (userStopped || !url.equals(currentUrl) || generation != prepareGeneration) return;
+                        prepareResolved(url, sourceUrl);
+                    }
+                });
+            }
+        }, "HeoMusic-media-resolver").start();
+    }
+
+    /** Resolve the API/CDN redirect chain without permitting cleartext media. */
+    private String resolveMediaUrl(String requestedUrl) {
+        String resolved = requestedUrl;
+        try {
+            for (int hop = 0; hop < 6; hop++) {
+                URL current = new URL(resolved);
+                if (!"https".equalsIgnoreCase(current.getProtocol())) return requestedUrl;
+                HttpURLConnection conn = (HttpURLConnection) current.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("HEAD");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) HeoMusic/1.3.1");
+                conn.setRequestProperty("Referer", "https://music.163.com/");
+                int code = conn.getResponseCode();
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (code < 300 || code >= 400 || location == null || location.isEmpty()) return resolved;
+                URL next = new URL(current, location);
+                if ("http".equalsIgnoreCase(next.getProtocol())) {
+                    next = new URL("https", next.getHost(), next.getPort(), next.getFile());
+                }
+                if (!"https".equalsIgnoreCase(next.getProtocol())) return requestedUrl;
+                resolved = next.toString();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "media redirect resolve failed: " + e.getClass().getSimpleName());
+        }
+        return resolved;
+    }
+
+    private void prepareResolved(final String requestedUrl, final String sourceUrl) {
         try {
             MediaPlayer mp = new MediaPlayer();
             player = mp;
             mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            Map<String, String> headers = new HashMap<String, String>();
-            headers.put("User-Agent", "Mozilla/5.0 (Linux; Android) HeoMusic/1.3.0");
-            headers.put("Referer", "https://music.163.com/");
-            mp.setDataSource(this, Uri.parse(url), headers);
+            // The URL-string overload avoids ContentResolver's "No content
+            // provider" failure for ordinary HTTPS URLs. sourceUrl is the
+            // HTTPS endpoint after the API/CDN redirect chain is normalized.
+            mp.setDataSource(sourceUrl);
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer m) {
                     prepared = true;
@@ -366,7 +412,7 @@ public class MusicService extends Service {
                     Log.w(TAG, "media error what=" + what + " extra=" + extra);
                     prepared = false;
                     playing = false;
-                    scheduleRetry(url, savedPosMs);
+                    scheduleRetry(requestedUrl, savedPosMs);
                     if (retryCount >= 3) BridgeHub.get().event("error", null);
                     return true;
                 }
@@ -381,7 +427,7 @@ public class MusicService extends Service {
             updateNotification();
         } catch (Exception e) {
             Log.w(TAG, "prepare failed: " + e.getMessage());
-            scheduleRetry(url, pos);
+            scheduleRetry(requestedUrl, savedPosMs);
         }
     }
 
